@@ -367,10 +367,10 @@ function pocket(i,j){
 }
 function tray(i,j){
   const d=el('div','tray'),p=pages[i],full=p[j],a=pageArtist(p),all=spare();
-  const same=all.filter(c=>c.artist===a),list=every||!same.length?[...same,...all.filter(c=>c.artist!==a)]:same;
+  const pl=pageList(p),same=all.filter(c=>pl?lists[pl].ids.includes(c.id):c.artist===a),list=every||!same.length?[...same,...all.filter(c=>!same.includes(c))]:same;
   d.append(el('p','',full?'Tap another pocket to trade places, or pick a replacement.':'Pick a card for this pocket.'));
   const row=el('div','row');
-  if(same.length&&same.length<all.length)row.append(btn(every?`Only ${a}`:'Show all artists',()=>{every=!every;drawBinder()}));
+  if(same.length&&same.length<all.length)row.append(btn(every?`Only ${pl||a}`:pl?'Show all saved':'Show all artists',()=>{every=!every;drawBinder()}));
   if(full)row.append(btn('Take out',()=>{p[j]='';sel=null;change()}));
   const real=p.map(byId).some(c=>c?.artist===a);
   row.append(btn('Browse saved',()=>openSaved([i,j])));if(real)row.append(btn(`All art by ${a}`,()=>openArtist(a,[i,j])));
@@ -583,22 +583,34 @@ async function drawGallery(){
 }
 // Big scroll of saved cards that aren't in a page yet, to fill one pocket.
 let bArtist='',bSort='artist';
+// The swipe list most of a page's cards came from, if any. The smallest list wins a tie.
+function pageList(p){
+  const ids=p.filter(Boolean),n=k=>ids.filter(id=>lists[k].ids.includes(id)).length;
+  return Object.keys(lists).filter(k=>n(k)*2>ids.length).sort((a,b)=>n(b)-n(a)||lists[a].ids.length-lists[b].ids.length)[0]||'';
+}
 function openSaved(slot){
-  const now=pageArtist(pages[slot[0]]);bArtist='';tab('gallery');gSlot=slot;++gTurn;
+  const now=pageArtist(pages[slot[0]]),from=pageList(pages[slot[0]]);bArtist=from?'list:'+from:'';tab('gallery');gSlot=slot;++gTurn;
   $('tabArt').setAttribute('aria-pressed',false);$('tabBinder').setAttribute('aria-pressed',true);
   const box=$('gallery'),[i,j]=slot,bar=el('div','slotbar'),row=el('div','filters'),who=el('select'),sort=el('select'),n=el('p'),g=el('div','tiles big');
   bar.append(el('span','',`Pick a card for page ${i+1}`),btn('Cancel',()=>{spot=spotOf(i);tab('binder')}));
   who.setAttribute('aria-label','Artist');sort.setAttribute('aria-label','Order');
-  who.append(new Option('All artists',''),...groups().sort((a,b)=>a[0].localeCompare(b[0])).map(([a,l])=>new Option(`${a} (${l.length})`,a)));
-  sort.append(new Option('By artist','artist'),new Option('Cheapest first','low'),new Option('Priciest first','high'));sort.value=bSort;
+  who.append(new Option('All saved cards',''),...Object.keys(lists).map(k=>new Option(`List: ${k}`,'list:'+k)),...groups().sort((a,b)=>a[0].localeCompare(b[0])).map(([a,l])=>new Option(`${a} (${l.length})`,a)));
+  sort.append(new Option('','artist'),new Option('Cheapest first','low'),new Option('Priciest first','high'));sort.value=bSort;
+  who.value=bArtist;
+  const place=c=>{if(!byId(c.id))saved.push(c);pages[i][j]=c.id;persist();$('tabSaved').textContent=`Saved (${saved.length})`;spot=spotOf(i);tab('binder')};
   const fill=()=>{
+    const from=bArtist.startsWith('list:')?bArtist.slice(5):'';sort.options[0].text=from?'List order':'By artist';
     const p=c=>c.price??(bSort==='high'?-1:1e9);
-    const l=(bSort==='artist'?cheapFirst(spare(),now):spare().sort((a,b)=>bSort==='low'?p(a)-p(b):p(b)-p(a))).filter(c=>!bArtist||c.artist===bArtist);
-    n.textContent=`${l.length} saved ${l.length===1?'card':'cards'} not in your binder yet`;
+    // A list shows all of its cards, kept ones first, including any already in a page.
+    const all=from?lists[from].ids.map(id=>byId(id)||known(id)).filter(c=>c&&!c.blank).sort((a,b)=>!byId(a.id)-!byId(b.id)):spare().filter(c=>!bArtist||c.artist===bArtist);
+    const l=bSort!=='artist'?all.sort((a,b)=>bSort==='low'?p(a)-p(b):p(b)-p(a)):from?all:cheapFirst(all,now);
+    n.textContent=from?`${l.length} cards in this list, ${l.filter(c=>byId(c.id)).length} saved`:`${l.length} saved ${l.length===1?'card':'cards'} not in your binder yet`;
     g.replaceChildren(...l.map(c=>{
-      const d=el('div','tile'),pic=btn('',()=>zoom(c),`See ${c.name} larger`),im=new Image(),go=btn('Use in pocket',()=>{pages[i][j]=c.id;persist();spot=spotOf(i);tab('binder')},`Use ${c.name}`);
-      im.alt='';im.loading='lazy';im.onerror=()=>{if(im.src!==c.small)im.src=c.small};im.src=c.large;pic.append(im);go.className='gold';
-      d.append(pic,el('span','',c.name),el('small','',c.artist),el('b','',money(c.price)),go);return d;
+      const d=el('div','tile'),pic=btn('',()=>zoom(c),`See ${c.name} larger`),im=new Image(),at=pages.findIndex(q=>q.includes(c.id)),inL=later.flat().includes(c.id),cost=el('b','',money(c.price)),
+        go=btn(at===i?'On this page':at>=0?`On page ${at+1}`:inL?'In Later':'Use in pocket',()=>place(c));
+      go.disabled=at>=0||inL;if(c.price===undefined)getPrice(c).then(()=>{cost.textContent=money(c.price);keepPrices()});
+      im.alt='';im.loading='lazy';im.onerror=()=>{if(im.src!==c.small)im.src=c.small};im.src=c.large;pic.append(im);if(!go.disabled)go.className='gold';
+      d.append(pic,el('span','',c.name),el('small','',c.artist+(byId(c.id)?'':', not saved')),cost,go);return d;
     }));
   };
   who.onchange=()=>{bArtist=who.value;fill();box.scrollTop=0};sort.onchange=()=>{bSort=sort.value;fill();box.scrollTop=0};
