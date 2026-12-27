@@ -31,6 +31,8 @@ small,.dim{color:var(--dim);font-size:14px}
 .info b{display:block}
 .price{font-size:22px;font-weight:700;white-space:nowrap}
 .acts{display:grid;grid-template-columns:1fr auto 1fr;gap:8px}
+/* Wait a moment before dimming, so quick loads don't flicker. */
+.acts button:disabled{transition:opacity .1s .25s}
 #save{background:var(--accent);color:#1a1710;border-color:var(--accent);font-weight:600}
 #saved,#binder{overflow:auto;padding:0 14px 20px}
 #binder>select{width:100%}
@@ -42,8 +44,21 @@ small,.dim{color:var(--dim);font-size:14px}
 .acts2{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px}.acts2 button{background:var(--bg);font-size:14px;padding:0 4px}
 .jump{position:sticky;top:0;z-index:2;display:flex;gap:8px;overflow-x:auto;background:var(--bg);margin:0 -14px;padding:10px 14px}
 .jump button{flex:none;font-size:14px}
-.page{scroll-margin-top:72px}
-.page.moved{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent)}
+.jump button[aria-current]{border-color:var(--accent);color:var(--accent)}
+body.wide{max-width:1100px}
+:root{color-scheme:dark}.jump,.strip{scrollbar-width:thin}
+.turn{display:flex;align-items:center;justify-content:center;gap:14px;padding:4px 0 10px}
+.turn span{min-width:150px;text-align:center}.turn button{font-size:22px;min-width:56px}
+/* Two facing pages, sized so the whole spread fits on screen. */
+.book{position:relative;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));width:min(100%,max(320px,calc((100dvh - 325px)*1.42)));margin:auto;padding:8px;background:#0b0d10;border:1px solid var(--line);border-radius:12px;box-shadow:0 10px 26px #0008;touch-action:pan-y;user-select:none;-webkit-user-select:none}
+.leaf{background:#1a1e24;padding:clamp(6px,1.6vw,16px);border-radius:6px 0 0 6px;box-shadow:inset -14px 0 16px -12px #000}
+.leaf+.leaf{border-radius:0 6px 6px 0;box-shadow:inset 14px 0 16px -12px #000;border-left:1px solid #000}
+.leaf.moved{outline:2px solid var(--accent);outline-offset:-2px}
+.leaf.cover{display:flex;align-items:center;justify-content:center;text-align:center;background:#101317;color:var(--dim);font-size:14px}
+.book .pockets{gap:clamp(4px,1vw,10px)}.book .pockets button{min-height:0;border-radius:6px;font-size:13px}
+.tools{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:14px}
+.tool select{width:100%;padding:0 8px;margin-top:4px}.tool .acts2 button{background:var(--panel)}.tool .acts2 .all{grid-column:1/-1}
+.laters{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));gap:14px}.laters .page{margin-top:0}
 .pockets{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
 .pockets button{padding:0;border:2px dashed var(--line);border-radius:10px;aspect-ratio:63/88;overflow:hidden;background:var(--bg);color:var(--dim)}
 .pockets button.full{border-style:solid;border-color:transparent}
@@ -99,6 +114,20 @@ let pages=load('cas.pages',[]),later=load('cas.later',[]);
 let lists=load('cas.lists',{}),list='';
 let pool=new Map(),artists=[],artist='',deck=[],pos=0,busy=false;
 
+// Cards with no picture at the image source (checked Dec 27, 2026). They stay out of Swipe until one turns up.
+const NOART='mep-032,mep-033,mep-034,mep-035,mep-036,mep-046,mep-047,mep-048,mep-049,mep-050,mep-051,mep-052,mep-053,mep-054,mep-055,mep-056,mep-057,mep-058,mep-059,mep-060,mep-061,mep-062,mep-063,mep-064,mep-065,mep-066,mep-067,mep-068,mep-069,mep-070,mep-071,mep-072,mep-073,mep-074,mep-075,mep-076,mep-077,mep-078,mep-079,mep-080,mep-081,mep-082,mep-083,mep-084,mep-085,mep-086,mep-087,mep-088,mep-089,mep-090,mep-091,mep-093,mep-094,mep-095,mep-096,mep-097,mep-098,mep-099,mep-100,mep-101,mep-102,mep-103,mep-104,mep-105,mep-106,mep-107,mep-108,mep-109,mep-110,mep-111,mep-112,mep-113,mep-114,mep-115,mep-116,mep-117,mep-Museum,svp-085,svp-102,svp-175,svp-176,svp-190,svp-208,svp-209,svp-210,svp-211,svp-212'.split(',');
+const art=load('cas.art',{day:'',ok:[]});
+function hideBlank(){
+  // A card you could not see was never really skipped, so forget those skips.
+  NOART.forEach(id=>{const c=pool.get(id);if(c&&!art.ok.includes(id)){c.blank=true;seen.delete(id)}});
+}
+// Once a day, see whether any of them has a picture now.
+async function checkBlank(){
+  if(art.day===today||!navigator.onLine)return;
+  await Promise.all(NOART.map(id=>pool.get(id)).filter(c=>c?.blank).map(c=>new Promise(r=>{
+    const im=new Image();im.onload=()=>{c.blank=false;art.ok.push(c.id);r()};im.onerror=r;im.src=c.small})));
+  art.day=today;store('cas.art',art);rank();$('pick').value=list?'list:'+list:artist;
+}
 const money=p=>p==null?'No price':'$'+p.toFixed(2);
 // cards.json rows: [id, name, number, artist, set, isPromo]
 const folder=id=>/^(sv\d|svp)/.test(id)?'sv':'me';
@@ -126,7 +155,7 @@ async function priceArtist(a){
   await Promise.all([...pool.values()].filter(c=>c.artist===a&&c.price===undefined).map(getPrice));
   store('cas.prices',prices);
 }
-const fits=c=>c.price==null||c.price<=+$('max').value;
+const fits=c=>!c.blank&&(c.price==null||c.price<=+$('max').value);
 const cardsBy=a=>[...pool.values()].filter(c=>c.artist===a&&fits(c));
 const left=a=>cardsBy(a).filter(c=>!seen.has(c.id)&&!saved.some(s=>s.id===c.id));
 
@@ -142,7 +171,7 @@ function rank(){
     ...[...artists].sort((a,b)=>a.localeCompare(b)).map(a=>new Option(`${a} (${n[a]})`,a)));
 }
 let turn=0;
-const todo=k=>lists[k].ids.filter(id=>pool.has(id)&&!lists[k].yes.includes(id)&&!lists[k].no.includes(id));
+const todo=k=>lists[k].ids.filter(id=>pool.has(id)&&!pool.get(id).blank&&!lists[k].yes.includes(id)&&!lists[k].no.includes(id));
 async function openList(k){
   const me=++turn;list=artist=k;pos=0;deck=[];draw(true);
   const l=todo(k).map(id=>pool.get(id));
@@ -174,35 +203,41 @@ function msg(t,label,fn){
   if(label){const b=document.createElement('button');b.textContent=label;b.onclick=fn;p.append(document.createElement('br'),document.createElement('br'),b)}
   $('stage').replaceChildren(p);
 }
+// Save and Skip wait until the picture is on screen. aside: cards set aside because theirs failed.
+let ready=false,fails=0,aside=0;
 function draw(loading){
-  const c=deck[pos];
+  const c=deck[pos];ready=false;if(loading)aside=0;
   $('aName').textContent=artist;
   $('aPos').textContent=c?`Card ${pos+1} of ${deck.length}`+(list?`, by ${c.artist}`:''):'';
   $('next').textContent=list?'Leave list':'Next artist';
   $('cName').textContent=c?.name||'';
   $('cSet').textContent=c?`${c.set} #${c.number}`:'';
   $('cPrice').textContent=c?money(c.price):'';
-  $('skip').disabled=$('save').disabled=!c; $('undo').disabled=!pos;
+  $('skip').disabled=$('save').disabled=true; $('undo').disabled=!pos;
   $('tabSaved').textContent=`Saved (${saved.length})`;
   if(loading&&artist)return msg('Checking prices...');
   if(!c){
-    if(list)msg(`That's the whole list. You kept ${lists[list].yes.length} ${lists[list].yes.length===1?'card':'cards'}.`,'Go to binder',()=>tab('binder'));
+    if(aside)msg(`${aside} ${aside===1?"picture":"pictures"} didn't load here, so I left ${aside===1?'that card':'those cards'} out. Nothing was skipped.`,'Try again',reopen);
+    else if(list)msg(`That's the whole list. You kept ${lists[list].yes.length} ${lists[list].yes.length===1?'card':'cards'}.`,'Go to binder',()=>tab('binder'));
     else if(artist)msg(`That's everything by ${artist} at this price.`,'Next artist',nextArtist);
     else msg('No cards left at this price.','Show skipped cards again',()=>{seen.clear();store('cas.seen',[]);rank();open(artists[0])});
     return;
   }
   const im=new Image();im.alt=`${c.name}, illustrated by ${c.artist}`;im.draggable=false;
   im.onerror=()=>{if(im.src!==c.small)im.src=c.small;else noPicture(c)};
+  im.onload=()=>{if(deck[pos]!==c||$('stage').firstChild!==im)return;ready=true;fails=0;$('skip').disabled=$('save').disabled=false};
   im.src=c.large;$('stage').replaceChildren(im);
   if(deck[pos+1])new Image().src=deck[pos+1].large;
 }
-// Never move on by itself when a picture fails: say so and wait for a tap.
+const reopen=()=>{fails=0;list?openList(list):open(artist)};
+// Leave out a card whose picture fails, without marking it skipped. After three in a row it's the connection, so stop.
 function noPicture(c){
   if(deck[pos]!==c||busy)return;
-  msg(navigator.onLine?`The picture for ${c.name} didn't load. You can still Save or Skip it.`:"You're offline, so the art can't load.",'Try again',()=>draw());
+  if(!navigator.onLine||++fails>2){$('cName').textContent=$('cSet').textContent=$('cPrice').textContent='';return msg("Pictures aren't loading. Check your connection. Nothing was skipped.",'Try again',reopen)}
+  deck.splice(pos,1);aside++;draw();
 }
 function act(keep){
-  const c=deck[pos];if(!c||busy)return;busy=true;
+  const c=deck[pos];if(!c||busy||!ready)return;busy=true;
   const im=$('stage').firstChild;
   im.style.transition='transform .18s,opacity .18s';
   im.style.transform=`translateX(${keep?120:-120}%) rotate(${keep?10:-10}deg)`;im.style.opacity=0;
@@ -270,7 +305,8 @@ function importList(){
     while(p.length<4)p.push('');
     if(p.some(Boolean))to.push(p);
   });
-  bring('pages',pages);bring('later',later);
+  // Open the binder at the first page that was added.
+  const at=pages.length;bring('pages',pages);bring('later',later);if(pages.length>at)spot=spotOf(at);
   // Keep a log of suggested pages, so the taste report can score them apart from swipes.
   if(parts.get('by')){
     const pg=(parts.get('pages')||'').split(';').map(t=>t.split(',').filter(Boolean)).filter(p=>p.length);
@@ -293,7 +329,7 @@ const spare=()=>{const u=new Set([...pages,...later].flat());return saved.filter
 const cheap=l=>[...l].sort((a,b)=>(a.price??1e9)-(b.price??1e9));
 function groups(){const g={};spare().forEach(c=>(g[c.artist]??=[]).push(c));return Object.entries(g).sort((a,b)=>b[1].length-a[1].length||a[0].localeCompare(b[0]))}
 function addPage(l){const p=cheap(l).slice(0,4).map(c=>c.id);while(p.length<4)p.push('');pages.push(p);return pages.length-1}
-function change(show){store('cas.pages',pages);store('cas.later',later);drawBinder();if(show!=null)$('binder').querySelectorAll('.page')[show]?.scrollIntoView({block:'start'})}
+function change(show){if(show!=null)spot=spotOf(show);store('cas.pages',pages);store('cas.later',later);drawBinder();if(show!=null)$('binder').querySelector('.book')?.scrollIntoView({block:'center'})}
 function pocket(i,j){
   if(sel&&sel[0]===i&&sel[1]===j)sel=null;
   else if(sel&&pages[sel[0]][sel[1]]){
@@ -318,9 +354,15 @@ function tray(i,j){
   return d;
 }
 const cheapFirst=(l,a)=>[...l].sort((x,y)=>(y.artist===a)-(x.artist===a)||x.artist.localeCompare(y.artist)||(x.price??1e9)-(y.price??1e9));
+// The binder opens like a book. Page 1 faces the inside cover, then 2-3, 4-5 and so on.
+let spot=0;
+const spotOf=i=>Math.floor((i+1)/2);
+const lastSpot=()=>Math.floor(pages.length/2);
+function flip(k){const to=Math.min(Math.max(spot+k,0),lastSpot());if(to!==spot){spot=to;drawBinder()}}
 function drawBinder(){
-  const box=$('binder'),keep=box.scrollTop,navX=box.querySelector('.jump')?.scrollLeft||0,strip=box.querySelector('.strip')?.scrollLeft;
+  const box=$('binder'),keep=box.scrollTop,strip=box.querySelector('.strip')?.scrollLeft;
   const clean=l=>l.map(p=>p.map(id=>byId(id)?id:''));pages=clean(pages);later=clean(later).filter(p=>p.some(Boolean));
+  spot=Math.min(spot,lastSpot());
   const g=groups(),n=pages.flat().filter(Boolean).length;box.replaceChildren();
   if(!saved.length){box.append(el('p','','Save some cards first, then come back to arrange them into 4-pocket pages.'));return}
   box.append(el('p','',pages.length?`${pages.length} ${pages.length===1?'page':'pages'}, ${n} cards, $${pages.reduce((t,p)=>t+cost(p),0).toFixed(2)} total`:'Arrange your saved cards into 4-pocket pages. Start with an artist, or let me fill a few for you.'));
@@ -332,66 +374,91 @@ function drawBinder(){
   if(!pages.length){
     const top=g.filter(x=>x[1].length>3).slice(0,10);
     if(top.length){const b=btn(`Fill ${top.length} ${top.length===1?'page':'pages'} from my top artists`,()=>{top.forEach(x=>addPage(x[1]));change(0)});b.style.cssText='width:100%;margin-top:10px';box.append(b)}
+  }else drawSpread(box,g);
+  if(later.length){
+    box.append(el('h2','later',`Saved for later (${later.length})`));
+    const all=el('div','laters');box.append(all);
+    later.forEach((p,i)=>{
+      const d=el('div','page'),t=el('div','top'),h=el('div'),k=el('div','pockets four'),acts=el('div','acts2');
+      h.append(el('b','',pageArtist(p)),el('small','',`$${cost(p).toFixed(2)}, not counted in the binder total`));t.append(h);
+      p.map(byId).filter(Boolean).forEach(c=>{const im=new Image();im.loading='lazy';im.alt=`${c.name}, ${money(c.price)}`;im.src=c.small;k.append(im)});
+      acts.append(btn('Put back in binder',()=>{pages.push(...later.splice(i,1));sel=null;change(pages.length-1)}),btn('Delete',()=>{later.splice(i,1);change()},`Delete saved page ${i+1}`));
+      d.append(t,k,acts);all.append(d);
+    });
   }
-  if(pages.length>1){
-    const nav=el('div','jump');nav.setAttribute('aria-label','Go to a page');
-    pages.forEach((p,i)=>nav.append(btn(`${i+1}. ${pageArtist(p)}`,()=>box.querySelectorAll('.page')[i].scrollIntoView({block:'start',behavior:'smooth'}))));
-    if(later.length)nav.append(btn(`Later (${later.length})`,()=>box.querySelector('.later').scrollIntoView({block:'start',behavior:'smooth'})));
-    box.append(nav);
-  }
-  pages.forEach((p,i)=>{
-    const d=el('div','page'),t=el('div','top'),h=el('div');
-    // Artist menu: swaps this page's four cards on the spot.
-    const now=pageArtist(p),who=el('select');who.setAttribute('aria-label',`Artist for page ${i+1}`);
-    const mine=p.map(byId).filter(Boolean).filter(c=>c.artist===now),own=cheap([...mine,...spare().filter(c=>c.artist===now)]);
-    who.append(new Option(mine.length?`${now} (${own.length})`:now,''),...g.filter(x=>x[0]!==now).map(([a,l])=>new Option(`${a} (${l.length})`,a)));
-    const put=l=>{const q=l.slice(0,4).map(c=>c.id);while(q.length<4)q.push('');pages[i]=q;sel=null;change()};
-    who.onchange=()=>{if(who.value)put(cheap(g.find(x=>x[0]===who.value)[1]))};
-    const others=own.filter(c=>!p.includes(c.id));
-    h.append(who,el('small','',`Page ${i+1} of ${pages.length}, $${cost(p).toFixed(2)}`));
-    const mv=k=>()=>{
-      // Keep the page you moved in the same spot on screen, so you can tap again.
-      const was=d.getBoundingClientRect().top;
-      [pages[i],pages[i+k]]=[pages[i+k],pages[i]];sel=null;change();
-      const e=box.querySelectorAll('.page')[i+k];
-      box.scrollTop+=e.getBoundingClientRect().top-was;
-      e.classList.add('moved');setTimeout(()=>e.classList.remove('moved'),900);
-    };
-    const up=btn('Move up',mv(-1),`Move page ${i+1} up`),dn=btn('Move down',mv(1),`Move page ${i+1} down`);up.disabled=!i;dn.disabled=i===pages.length-1;
-    t.append(h);
-    // Next cards by the same artist; the ones on the page go to the back of the line.
-    if(mine.length&&others.length)t.append(btn('Other cards',()=>{
-      const last=Math.max(...p.map(id=>own.findIndex(c=>c.id===id)));
-      put([...own.slice(last+1),...own.slice(0,last+1)]);
-    },`Show other cards by ${now}`));
-    const acts=el('div','acts2');acts.append(up,dn,btn('Save for later',()=>{later.push(...pages.splice(i,1));sel=null;change()},`Save page ${i+1} for later`),btn('Delete',()=>{pages.splice(i,1);sel=null;change()},`Delete page ${i+1}`));
-    const k=el('div','pockets');
+  box.scrollTop=keep;
+  const nav=box.querySelector('.jump'),on=nav?.querySelector('[aria-current]');if(on)nav.scrollLeft=on.offsetLeft-nav.clientWidth/2+on.offsetWidth;
+  if(strip&&sel){const e=box.querySelector('.strip');if(e)e.scrollLeft=strip}
+}
+function drawSpread(box,g){
+  const open=[2*spot-1,2*spot],real=open.filter(i=>pages[i]);
+  const nav=el('div','jump');nav.setAttribute('aria-label','Go to a page');
+  pages.forEach((p,i)=>{const b=btn(`${i+1}. ${pageArtist(p)}`,()=>{spot=spotOf(i);drawBinder()});if(open.includes(i))b.setAttribute('aria-current','true');nav.append(b)});
+  if(later.length)nav.append(btn(`Later (${later.length})`,()=>box.querySelector('.later').scrollIntoView({block:'start',behavior:'smooth'})));
+  const turn=el('div','turn'),back=btn('‹',()=>flip(-1),'Previous pages'),on=btn('›',()=>flip(1),'Next pages');
+  back.disabled=!spot;on.disabled=spot===lastSpot();
+  turn.append(back,el('span','',`${real.length>1?'Pages':'Page'} ${real.map(i=>i+1).join(' and ')} of ${pages.length}`),on);
+  const book=el('div','book'),tools=el('div','tools');
+  open.forEach((i,side)=>{
+    const p=pages[i];
+    if(!p){book.append(el('div','leaf cover',side?'Inside back cover':'Inside cover'));tools.append(el('div'));return}
+    const leaf=el('div','leaf'),k=el('div','pockets');leaf.dataset.page=i;
     p.forEach((id,j)=>{
       const c=byId(id),b=btn(c?'':'Add card',()=>pocket(i,j),c?`${c.name}, ${money(c.price)}`:'Empty pocket');
       b.className=(c?'full':'')+(sel&&sel[0]===i&&sel[1]===j?' on':'');
-      if(c){const im=new Image();im.loading='lazy';im.alt='';im.draggable=false;im.src=c.large;b.append(im)}
+      if(c){const im=new Image();im.alt='';im.draggable=false;im.src=c.large;b.style.background=`center/cover url("${c.small}")`;b.append(im)}
       k.append(b);
     });
-    d.append(t,k);if(sel&&sel[0]===i)d.append(tray(i,sel[1]));d.append(acts);box.append(d);
+    leaf.append(k);book.append(leaf);tools.append(pageTools(p,i,g));
   });
-  if(later.length)box.append(el('h2','later',`Saved for later (${later.length})`));
-  later.forEach((p,i)=>{
-    const d=el('div','page'),t=el('div','top'),h=el('div'),k=el('div','pockets four'),acts=el('div','acts2');
-    h.append(el('b','',pageArtist(p)),el('small','',`$${cost(p).toFixed(2)}, not counted in the binder total`));t.append(h);
-    p.map(byId).filter(Boolean).forEach(c=>{const im=new Image();im.loading='lazy';im.alt=`${c.name}, ${money(c.price)}`;im.src=c.small;k.append(im)});
-    acts.append(btn('Put back in binder',()=>{pages.push(...later.splice(i,1));sel=null;change()}),btn('Delete',()=>{later.splice(i,1);change()},`Delete saved page ${i+1}`));
-    d.append(t,k,acts);box.append(d);
-  });
-  box.scrollTop=keep;const nv=box.querySelector('.jump');if(nv)nv.scrollLeft=navX;if(strip&&sel){const e=box.querySelector('.strip');if(e)e.scrollLeft=strip}
+  // Fetch the pages on either side now, so they are ready when you turn.
+  [2*spot+1,2*spot+2,2*spot-3,2*spot-2].flatMap(i=>pages[i]||[]).map(byId).filter(Boolean).forEach(c=>{new Image().src=c.large});
+  // Swipe across the book to turn the page, without also tapping a card.
+  let x=null,y=0,turned=false;
+  book.onpointerdown=e=>{x=e.pointerType==='mouse'?null:e.clientX;y=e.clientY;turned=false};
+  book.onpointerup=e=>{if(x==null)return;const d=e.clientX-x;x=null;if(Math.abs(d)>50&&Math.abs(d)>Math.abs(e.clientY-y)){turned=true;setTimeout(()=>flip(d<0?1:-1))}};
+  book.onpointercancel=()=>{x=null};
+  book.addEventListener('click',e=>{if(turned){e.stopPropagation();e.preventDefault()}},true);
+  box.append(nav,turn,book);
+  if(sel&&pages[sel[0]]){
+    if(open.includes(sel[0]))box.append(tray(sel[0],sel[1]));
+    else{const d=el('div','tray'),c=byId(pages[sel[0]][sel[1]]),r=el('div','row');r.append(btn('Cancel',()=>{sel=null;drawBinder()}));d.append(el('p','',c?`Moving ${c.name} from page ${sel[0]+1}. Tap a pocket to trade places.`:`Page ${sel[0]+1} has a pocket picked.`),r);box.append(d)}
+  }
+  box.append(tools);
+}
+function pageTools(p,i,g){
+  const d=el('div','tool'),now=pageArtist(p),who=el('select');who.setAttribute('aria-label',`Artist for page ${i+1}`);
+  // Artist menu: swaps this page's four cards on the spot.
+  const mine=p.map(byId).filter(Boolean).filter(c=>c.artist===now),own=cheap([...mine,...spare().filter(c=>c.artist===now)]);
+  who.append(new Option(mine.length?`${now} (${own.length})`:now,''),...g.filter(x=>x[0]!==now).map(([a,l])=>new Option(`${a} (${l.length})`,a)));
+  const put=l=>{const q=l.slice(0,4).map(c=>c.id);while(q.length<4)q.push('');pages[i]=q;sel=null;change()};
+  who.onchange=()=>{if(who.value)put(cheap(g.find(x=>x[0]===who.value)[1]))};
+  const others=own.filter(c=>!p.includes(c.id));
+  // Follow the page you moved to where it lands, so you can tap again.
+  const mv=k=>()=>{
+    [pages[i],pages[i+k]]=[pages[i+k],pages[i]];sel=null;spot=spotOf(i+k);change();
+    const e=$('binder').querySelector(`.leaf[data-page="${i+k}"]`);e.classList.add('moved');setTimeout(()=>e.classList.remove('moved'),900);
+  };
+  const up=btn('Move back',mv(-1),`Move page ${i+1} back`),dn=btn('Move forward',mv(1),`Move page ${i+1} forward`);up.disabled=!i;dn.disabled=i===pages.length-1;
+  const acts=el('div','acts2');
+  acts.append(up,dn,btn('Save for later',()=>{later.push(...pages.splice(i,1));sel=null;change()},`Save page ${i+1} for later`),btn('Delete',()=>{pages.splice(i,1);sel=null;change()},`Delete page ${i+1}`));
+  // Next cards by the same artist; the ones on the page go to the back of the line.
+  if(mine.length&&others.length){const b=btn('Other cards',()=>{
+    const last=Math.max(...p.map(id=>own.findIndex(c=>c.id===id)));
+    put([...own.slice(last+1),...own.slice(0,last+1)]);
+  },`Show other cards by ${now}`);b.className='all';acts.append(b)}
+  d.append(el('small','',`Page ${i+1}, $${cost(p).toFixed(2)}`),who,acts);
+  return d;
 }
 function tab(s){
   const v=s===true?'saved':s||'swipe';
   for(const [id,t] of [['swipe','tabSwipe'],['saved','tabSaved'],['binder','tabBinder']]){$(id).hidden=id!==v;$(t).setAttribute('aria-pressed',id===v)}
+  document.body.classList.toggle('wide',v==='binder');
   if(v==='saved')drawSaved();if(v==='binder'){sel=null;drawBinder()}
 }
 let x0=null,dx=0;
 const st=$('stage');
-st.onpointerdown=e=>{if(e.target.tagName==='IMG'&&!busy){x0=e.clientX;dx=0;st.setPointerCapture(e.pointerId)}};
+st.onpointerdown=e=>{if(e.target.tagName==='IMG'&&!busy&&ready){x0=e.clientX;dx=0;st.setPointerCapture(e.pointerId)}};
 st.onpointermove=e=>{if(x0==null)return;dx=e.clientX-x0;const i=st.firstChild;i.style.transition='';i.style.transform=`translateX(${dx}px) rotate(${dx/25}deg)`};
 st.onpointerup=st.onpointercancel=e=>{
   if(x0==null)return;x0=null;
@@ -403,7 +470,9 @@ $('next').onclick=nextArtist;
 $('pick').onchange=e=>{const v=e.target.value;if(v)v.startsWith('list:')?openList(v.slice(5)):open(v)};
 $('max').onchange=()=>{rank();if(!list)open(artists.includes(artist)?artist:artists[0]);else $('pick').value='list:'+list};
 $('tabSwipe').onclick=()=>tab(false);$('tabSaved').onclick=()=>tab(true);$('tabBinder').onclick=()=>tab('binder');
-addEventListener('keydown',e=>{if($('swipe').hidden||e.target.tagName==='SELECT')return;
+addEventListener('keydown',e=>{if(e.target.tagName==='SELECT')return;
+  if(!$('binder').hidden){if(e.key==='ArrowRight')flip(1);if(e.key==='ArrowLeft')flip(-1)}
+  if($('swipe').hidden)return;
   if(e.key==='ArrowRight')act(true);if(e.key==='ArrowLeft')act(false)});
 
 async function start(){
@@ -412,9 +481,9 @@ async function start(){
     const r=await fetch('cards.json');if(!r.ok)throw 0;
     (await r.json()).map(card).forEach(c=>{if(prices.p[c.id])setPrice(c,prices.p[c.id]);pool.set(c.id,c)});
     saved=saved.map(c=>pool.has(c.id)?{...pool.get(c.id),price:c.price,url:c.url||pool.get(c.id).url}:c);
-    const got=importList(),dk=importDeck();$('next').disabled=false;rank();dk?openList(dk):open(artists[0]);
+    const got=importList(),dk=importDeck();hideBlank();$('next').disabled=false;rank();dk?openList(dk):open(artists[0]);
     if(got)tab(got);
-    refreshSaved();
+    refreshSaved();checkBlank();
   }catch{msg("Couldn't load the card list. Check your connection and try again.",'Try again',start)}
 }
 start();
