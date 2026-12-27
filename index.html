@@ -231,6 +231,7 @@ function drawSaved(){
 function importList(){
   const m=location.hash.match(/^#(list=.+)$/);if(!m||load('cas.imported','')===m[1])return false;
   const parts=new URLSearchParams(m[1].replace(/\+/g,'%2B'));
+  const had=new Set(saved.map(c=>c.id));
   (parts.get('list')||'').split(',').forEach(id=>{
     const c=pool.get(id);if(!c)return;
     if(!saved.some(s=>s.id===id))saved.push(c);
@@ -243,6 +244,11 @@ function importList(){
     while(p.length<4)p.push('');
     if(p.some(Boolean))pages.push(p);
   });
+  // Keep a log of suggested pages, so the taste report can score them apart from swipes.
+  if(parts.get('by')){
+    const pg=(parts.get('pages')||'').split(';').map(t=>t.split(',').filter(Boolean)).filter(p=>p.length);
+    store('cas.suggested',[...load('cas.suggested',[]),{t:Date.now(),names:(parts.get('names')||'').split(';'),pages:pg,added:pg.flat().filter(id=>!had.has(id))}]);
+  }
   store('cas.imported',m[1]);persist();return parts.get('pages')?'binder':'saved';
 }
 async function refreshSaved(){

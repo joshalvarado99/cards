@@ -110,7 +110,7 @@ else if(H.get('find')){
 }else await report().catch(e=>{say('Something went wrong: '+e.message)});
 async function report(){
   // Cards Claude added at your request were never swiped, so they are left out.
-  const ADDED=new Set(['me01-148','sv10.5w-102','sv06.5-068','sv06.5-069','sv06.5-070']);
+  const ADDED=new Set(['me01-148','sv10.5w-102','sv06.5-068','sv06.5-069','sv06.5-070',...load('cas.suggested',[]).flatMap(x=>x.added)]);
   const S=C.filter(c=>seen.has(c.id)&&!ADDED.has(c.id)&&F[c.id]),y=S.map(c=>saved.has(c.id)?1:0);
   if(y.filter(Boolean).length<20){say('Swipe on more cards first. This needs at least 20 saves.');return}
   const clip=S.every(c=>F[c.id].e);let P;
@@ -149,6 +149,8 @@ async function report(){
   table('How predictable are you?','AUC: 0.5 is a coin flip, 1.0 is perfect. Tested on artists the model had not seen, except the last row.',['Features','AUC','Range over 3 runs','AUC, IR only'],tb);
   const full=fit(X,y,.03),un=C.filter(c=>!seen.has(c.id)&&!saved.has(c.id)&&F[c.id]&&!c.promo),sc=c=>full.score([...mf(c),...F[c.id].c,...(clip?P.map(p=>dot(F[c.id].e,p)*10):[])]);
   table('Unseen cards you might like','Ranked by the combined model.',['Card','Artist','Set','Match'],un.map(c=>[sc(c),c]).sort((a,b)=>b[0]-a[0]).slice(0,24).map(([s,c])=>[c.name+' '+c.id,c.artist,c.set,(100/(1+Math.exp(-s))).toFixed(0)+'%']));
+  const sug=load('cas.suggested',[]);
+  if(sug.length)table('Suggested pages: what you kept','Kept means the card is still somewhere in your binder.',['Page','Card','Status','Model match'],sug.flatMap(x=>x.pages.flatMap((p,i)=>p.map(id=>{const c=by.get(id);return[x.names[i]||'Page',c.name,binder.has(id)?'kept':'cut',(100/(1+Math.exp(-sc(c)))).toFixed(0)+'%']}))));
   say('Done');
 }
 </script></body></html>
