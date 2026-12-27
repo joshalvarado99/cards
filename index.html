@@ -196,11 +196,10 @@ function draw(loading){
   im.src=c.large;$('stage').replaceChildren(im);
   if(deck[pos+1])new Image().src=deck[pos+1].large;
 }
-// Drop a card that has no picture and move straight to the next one.
+// Never move on by itself when a picture fails: say so and wait for a tap.
 function noPicture(c){
-  if(!navigator.onLine)return msg("You're offline, so the art can't load.",'Try again',()=>draw());
-  pool.delete(c.id);const i=deck.indexOf(c);if(i<0)return;
-  deck.splice(i,1);if(!deck.length)list?draw():nextArtist();else if(i===pos)draw();else if(i<pos)pos--;
+  if(deck[pos]!==c||busy)return;
+  msg(navigator.onLine?`The picture for ${c.name} didn't load. You can still Save or Skip it.`:"You're offline, so the art can't load.",'Try again',()=>draw());
 }
 function act(keep){
   const c=deck[pos];if(!c||busy)return;busy=true;
