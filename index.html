@@ -95,6 +95,8 @@ const load=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch{retur
 const store=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch{}};
 let saved=load('cas.saved',[]),seen=new Set(load('cas.seen',[]));
 let pages=load('cas.pages',[]),later=load('cas.later',[]);
+// Curated lists to swipe: {name:{ids,yes,no}}. Kept apart from normal swipes.
+let lists=load('cas.lists',{}),list='';
 let pool=new Map(),artists=[],artist='',deck=[],pos=0,busy=false;
 
 const money=p=>p==null?'No price':'$'+p.toFixed(2);
@@ -126,21 +128,30 @@ async function priceArtist(a){
 }
 const fits=c=>c.price==null||c.price<=+$('max').value;
 const cardsBy=a=>[...pool.values()].filter(c=>c.artist===a&&fits(c));
-const left=a=>cardsBy(a).filter(c=>!seen.has(c.id));
+const left=a=>cardsBy(a).filter(c=>!seen.has(c.id)&&!saved.some(s=>s.id===c.id));
 
 function rank(){
-  const n={},art={},liked={};
-  for(const c of pool.values())if(fits(c)&&!seen.has(c.id)){n[c.artist]=(n[c.artist]||0)+1;if(!c.promo)art[c.artist]=(art[c.artist]||0)+1}
+  const n={},art={},liked={},own=new Set(saved.map(c=>c.id));
+  for(const c of pool.values())if(fits(c)&&!seen.has(c.id)&&!own.has(c.id)){n[c.artist]=(n[c.artist]||0)+1;if(!c.promo)art[c.artist]=(art[c.artist]||0)+1}
   saved.forEach(c=>liked[c.artist]=(liked[c.artist]||0)+1);
   const f=a=>{const i=FIRST.findIndex(x=>x.toLowerCase()===a.toLowerCase());return i<0?99:i};
   // Your starting artists, then artists you have saved most, then whoever has the most full-art cards.
   artists=Object.keys(n).filter(a=>art[a]||f(a)<99||liked[a]).sort((a,b)=>f(a)-f(b)||(liked[b]||0)-(liked[a]||0)||(art[b]||0)-(art[a]||0)||a.localeCompare(b));
   $('pick').replaceChildren(new Option('Choose an artist',''),
+    ...Object.keys(lists).filter(k=>todo(k).length).map(k=>new Option(`List: ${k} (${todo(k).length} left)`,'list:'+k)),
     ...[...artists].sort((a,b)=>a.localeCompare(b)).map(a=>new Option(`${a} (${n[a]})`,a)));
 }
 let turn=0;
+const todo=k=>lists[k].ids.filter(id=>pool.has(id)&&!lists[k].yes.includes(id)&&!lists[k].no.includes(id));
+async function openList(k){
+  const me=++turn;list=artist=k;pos=0;deck=[];draw(true);
+  const l=todo(k).map(id=>pool.get(id));
+  await Promise.all(l.filter(c=>c.price===undefined).map(getPrice));store('cas.prices',prices);
+  if(me!==turn)return;
+  deck=l;rank();$('pick').value='list:'+k;draw();
+}
 async function open(a){
-  const me=++turn;artist=a||'';pos=0;deck=[];draw(true);
+  const me=++turn;list='';artist=a||'';pos=0;deck=[];draw(true);
   if(artist)await priceArtist(artist);
   if(me!==turn)return;
   deck=left(artist).sort((x,y)=>x.promo-y.promo||(x.price??1e9)-(y.price??1e9));
@@ -153,6 +164,7 @@ function following(){
 }
 async function nextArtist(){
   // Skip past artists who turn out to have nothing in the price range.
+  if(list){list='';rank();return open(artists[0])}
   const me=++turn;$('stage').replaceChildren();msg('Finding the next artist...');
   for(const a of following()){await priceArtist(a);if(me!==turn)return;if(left(a).length)return open(a)}
   open('');
@@ -165,7 +177,8 @@ function msg(t,label,fn){
 function draw(loading){
   const c=deck[pos];
   $('aName').textContent=artist;
-  $('aPos').textContent=c?`Card ${pos+1} of ${deck.length}`:'';
+  $('aPos').textContent=c?`Card ${pos+1} of ${deck.length}`+(list?`, by ${c.artist}`:''):'';
+  $('next').textContent=list?'Leave list':'Next artist';
   $('cName').textContent=c?.name||'';
   $('cSet').textContent=c?`${c.set} #${c.number}`:'';
   $('cPrice').textContent=c?money(c.price):'';
@@ -173,7 +186,8 @@ function draw(loading){
   $('tabSaved').textContent=`Saved (${saved.length})`;
   if(loading&&artist)return msg('Checking prices...');
   if(!c){
-    if(artist)msg(`That's everything by ${artist} at this price.`,'Next artist',nextArtist);
+    if(list)msg(`That's the whole list. You kept ${lists[list].yes.length} ${lists[list].yes.length===1?'card':'cards'}.`,'Go to binder',()=>tab('binder'));
+    else if(artist)msg(`That's everything by ${artist} at this price.`,'Next artist',nextArtist);
     else msg('No cards left at this price.','Show skipped cards again',()=>{seen.clear();store('cas.seen',[]);rank();open(artists[0])});
     return;
   }
@@ -186,7 +200,7 @@ function draw(loading){
 function noPicture(c){
   if(!navigator.onLine)return msg("You're offline, so the art can't load.",'Try again',()=>draw());
   pool.delete(c.id);const i=deck.indexOf(c);if(i<0)return;
-  deck.splice(i,1);if(!deck.length)nextArtist();else if(i===pos)draw();else if(i<pos)pos--;
+  deck.splice(i,1);if(!deck.length)list?draw():nextArtist();else if(i===pos)draw();else if(i<pos)pos--;
 }
 function act(keep){
   const c=deck[pos];if(!c||busy)return;busy=true;
@@ -194,14 +208,17 @@ function act(keep){
   im.style.transition='transform .18s,opacity .18s';
   im.style.transform=`translateX(${keep?120:-120}%) rotate(${keep?10:-10}deg)`;im.style.opacity=0;
   setTimeout(()=>{
-    if(keep&&!saved.some(s=>s.id===c.id))saved.push(c);
-    seen.add(c.id);persist();pos++;busy=false;draw();
+    const add=keep&&!saved.some(s=>s.id===c.id);if(add)saved.push(c);
+    if(list){c.added=add;lists[list][keep?'yes':'no'].push(c.id)}else seen.add(c.id);
+    persist();pos++;busy=false;draw();
   },180);
 }
-const persist=()=>{store('cas.pages',pages);store('cas.later',later);store('cas.saved',saved);store('cas.seen',[...seen])};
+const persist=()=>{store('cas.pages',pages);store('cas.later',later);store('cas.saved',saved);store('cas.seen',[...seen]);store('cas.lists',lists)};
 function undo(){
   if(!pos||busy)return;pos--;const c=deck[pos];
-  seen.delete(c.id);saved=saved.filter(s=>s.id!==c.id);persist();draw();
+  if(list){for(const k of ['yes','no'])lists[list][k]=lists[list][k].filter(id=>id!==c.id)}else seen.delete(c.id);
+  if(!list||c.added)saved=saved.filter(s=>s.id!==c.id);
+  persist();draw();
 }
 function drawSaved(){
   const box=$('saved'),by={};saved.forEach(c=>(by[c.artist]??=[]).push(c));
@@ -227,6 +244,13 @@ function drawSaved(){
     });
     box.append(h,g);
   });
+}
+// Opening a #deck= link starts a curated list to swipe, or carries on where you left off.
+function importDeck(){
+  const m=location.hash.match(/^#(deck=.+)$/);if(!m)return'';
+  const p=new URLSearchParams(m[1]),k=p.get('name')||'Curated',ids=p.get('deck').split(',').filter(id=>pool.has(id));
+  if(!ids.length)return'';
+  lists[k]={yes:[],no:[],...lists[k],ids};persist();return k;
 }
 // Opening a #list= link adds those cards here, once per link.
 function importList(){
@@ -301,7 +325,8 @@ function drawBinder(){
   box.append(el('p','',pages.length?`${pages.length} ${pages.length===1?'page':'pages'}, ${n} cards, $${pages.reduce((t,p)=>t+cost(p),0).toFixed(2)} total`:'Arrange your saved cards into 4-pocket pages. Start with an artist, or let me fill a few for you.'));
   const pick=el('select');pick.setAttribute('aria-label','Add a page');
   pick.append(new Option('Add a page...',''),new Option('Blank page','*'),...g.map(([a,l])=>new Option(`${a} (${l.length} spare)`,a)));
-  pick.onchange=()=>{const v=pick.value;if(!v)return;const i=addPage(v==='*'?[]:g.find(x=>x[0]===v)[1]);const e=pages[i].indexOf('');every=false;sel=e<0?null:[i,e];change(i)};
+  Object.entries(lists).forEach(([k,l])=>{const s=spare().filter(c=>l.yes.includes(c.id));if(s.length){pick.append(new Option(`List: ${k} (${s.length} spare)`,'list:'+k))}});
+  pick.onchange=()=>{const v=pick.value;if(!v)return;const i=addPage(v==='*'?[]:v.startsWith('list:')?spare().filter(c=>lists[v.slice(5)].yes.includes(c.id)):g.find(x=>x[0]===v)[1]);const e=pages[i].indexOf('');every=false;sel=e<0?null:[i,e];change(i)};
   box.append(pick);
   if(!pages.length){
     const top=g.filter(x=>x[1].length>3).slice(0,10);
@@ -374,8 +399,8 @@ st.onpointerup=st.onpointercancel=e=>{
 };
 $('skip').onclick=()=>act(false);$('save').onclick=()=>act(true);$('undo').onclick=undo;
 $('next').onclick=nextArtist;
-$('pick').onchange=e=>e.target.value&&open(e.target.value);
-$('max').onchange=()=>{rank();open(artists.includes(artist)?artist:artists[0])};
+$('pick').onchange=e=>{const v=e.target.value;if(v)v.startsWith('list:')?openList(v.slice(5)):open(v)};
+$('max').onchange=()=>{rank();if(!list)open(artists.includes(artist)?artist:artists[0]);else $('pick').value='list:'+list};
 $('tabSwipe').onclick=()=>tab(false);$('tabSaved').onclick=()=>tab(true);$('tabBinder').onclick=()=>tab('binder');
 addEventListener('keydown',e=>{if($('swipe').hidden||e.target.tagName==='SELECT')return;
   if(e.key==='ArrowRight')act(true);if(e.key==='ArrowLeft')act(false)});
@@ -386,7 +411,7 @@ async function start(){
     const r=await fetch('cards.json');if(!r.ok)throw 0;
     (await r.json()).map(card).forEach(c=>{if(prices.p[c.id])setPrice(c,prices.p[c.id]);pool.set(c.id,c)});
     saved=saved.map(c=>pool.has(c.id)?{...pool.get(c.id),price:c.price,url:c.url||pool.get(c.id).url}:c);
-    const got=importList();$('next').disabled=false;rank();open(artists[0]);
+    const got=importList(),dk=importDeck();$('next').disabled=false;rank();dk?openList(dk):open(artists[0]);
     if(got)tab(got);
     refreshSaved();
   }catch{msg("Couldn't load the card list. Check your connection and try again.",'Try again',start)}
