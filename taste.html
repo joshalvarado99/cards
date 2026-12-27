@@ -150,7 +150,7 @@ async function report(){
   const full=fit(X,y,.03),un=C.filter(c=>!seen.has(c.id)&&!saved.has(c.id)&&F[c.id]&&!c.promo),sc=c=>full.score([...mf(c),...F[c.id].c,...(clip?P.map(p=>dot(F[c.id].e,p)*10):[])]);
   table('Unseen cards you might like','Ranked by the combined model.',['Card','Artist','Set','Match'],un.map(c=>[sc(c),c]).sort((a,b)=>b[0]-a[0]).slice(0,24).map(([s,c])=>[c.name+' '+c.id,c.artist,c.set,(100/(1+Math.exp(-s))).toFixed(0)+'%']));
   const sug=load('cas.suggested',[]);
-  if(sug.length)table('Suggested pages: what you kept','Kept means the card is still somewhere in your binder.',['Page','Card','Status','Model match'],sug.flatMap(x=>x.pages.flatMap((p,i)=>p.map(id=>{const c=by.get(id);return[x.names[i]||'Page',c.name,binder.has(id)?'kept':'cut',(100/(1+Math.exp(-sc(c)))).toFixed(0)+'%']}))));
+  if(sug.length)table('Suggested pages: what you kept','Kept means the card is still in your binder. Later means you saved its page for later.',['Page','Card','Status','Model match'],sug.flatMap(x=>x.pages.flatMap((p,i)=>p.map(id=>{const c=by.get(id);return[x.names[i]||'Page',c.name,binder.has(id)?'kept':load('cas.later',[]).flat().includes(id)?'later':'cut',(100/(1+Math.exp(-sc(c)))).toFixed(0)+'%']}))));
   say('Done');
 }
 </script></body></html>

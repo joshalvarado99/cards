@@ -38,7 +38,8 @@ small,.dim{color:var(--dim);font-size:14px}
 .top{display:flex;align-items:center;gap:6px;margin-bottom:10px}
 .top div{flex:1;min-width:0}.top b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .top select{width:100%;font-weight:600;background:var(--bg);margin-bottom:4px}.top button{font-size:14px;background:var(--bg);align-self:flex-start}
-.acts2{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-top:10px}.acts2 button{background:var(--bg);font-size:14px;padding:0 4px}
+.later{scroll-margin-top:72px}.pockets.four{grid-template-columns:repeat(4,minmax(0,1fr))}.pockets.four img{border-radius:5px}
+.acts2{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px}.acts2 button{background:var(--bg);font-size:14px;padding:0 4px}
 .jump{position:sticky;top:0;z-index:2;display:flex;gap:8px;overflow-x:auto;background:var(--bg);margin:0 -14px;padding:10px 14px}
 .jump button{flex:none;font-size:14px}
 .page{scroll-margin-top:72px}
@@ -93,7 +94,7 @@ const $=id=>document.getElementById(id);
 const load=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch{return d}};
 const store=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch{}};
 let saved=load('cas.saved',[]),seen=new Set(load('cas.seen',[]));
-let pages=load('cas.pages',[]);
+let pages=load('cas.pages',[]),later=load('cas.later',[]);
 let pool=new Map(),artists=[],artist='',deck=[],pos=0,busy=false;
 
 const money=p=>p==null?'No price':'$'+p.toFixed(2);
@@ -197,7 +198,7 @@ function act(keep){
     seen.add(c.id);persist();pos++;busy=false;draw();
   },180);
 }
-const persist=()=>{store('cas.pages',pages);store('cas.saved',saved);store('cas.seen',[...seen])};
+const persist=()=>{store('cas.pages',pages);store('cas.later',later);store('cas.saved',saved);store('cas.seen',[...seen])};
 function undo(){
   if(!pos||busy)return;pos--;const c=deck[pos];
   seen.delete(c.id);saved=saved.filter(s=>s.id!==c.id);persist();draw();
@@ -211,7 +212,7 @@ function drawSaved(){
   box.replaceChildren(top);
   if(saved.length){
     const a=document.createElement('a');a.className='move';a.textContent='Link to this list (open it on another device)';
-    a.href=location.pathname+'#list='+saved.map(c=>c.id).join(',')+(pages.length?'&pages='+pages.map(p=>p.join(',')).join(';'):'');box.append(a);
+    a.href=location.pathname+'#list='+saved.map(c=>c.id).join(',')+(pages.length?'&pages='+pages.map(p=>p.join(',')).join(';'):'')+(later.length?'&later='+later.map(p=>p.join(',')).join(';'):'');box.append(a);
   }
   Object.entries(by).sort((a,b)=>b[1].length-a[1].length).forEach(([a,l])=>{
     const h=document.createElement('h2');h.textContent=`${a}, ${sum(l)}`;
@@ -238,12 +239,13 @@ function importList(){
     seen.add(id);
   });
   // Bring over binder pages too, leaving out any card already in a page here.
-  const used=new Set(pages.flat());
-  (parts.get('pages')||'').split(';').filter(Boolean).forEach(t=>{
+  const used=new Set([...pages,...later].flat());
+  const bring=(k,to)=>(parts.get(k)||'').split(';').filter(Boolean).forEach(t=>{
     const p=t.split(',').slice(0,4).map(id=>saved.some(s=>s.id===id)&&!used.has(id)?(used.add(id),id):'');
     while(p.length<4)p.push('');
-    if(p.some(Boolean))pages.push(p);
+    if(p.some(Boolean))to.push(p);
   });
+  bring('pages',pages);bring('later',later);
   // Keep a log of suggested pages, so the taste report can score them apart from swipes.
   if(parts.get('by')){
     const pg=(parts.get('pages')||'').split(';').map(t=>t.split(',').filter(Boolean)).filter(p=>p.length);
@@ -262,11 +264,11 @@ const cost=p=>p.reduce((t,id)=>t+(byId(id)?.price||0),0);
 const el=(t,cls,text)=>{const e=document.createElement(t);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e};
 const btn=(text,fn,label)=>{const b=el('button','',text);b.onclick=fn;if(label)b.setAttribute('aria-label',label);return b};
 const pageArtist=p=>{const a=[...new Set(p.map(byId).filter(Boolean).map(c=>c.artist))];return a.length===1?a[0]:a.length?'Mixed artists':'Empty page'};
-const spare=()=>{const u=new Set(pages.flat());return saved.filter(c=>!u.has(c.id))};
+const spare=()=>{const u=new Set([...pages,...later].flat());return saved.filter(c=>!u.has(c.id))};
 const cheap=l=>[...l].sort((a,b)=>(a.price??1e9)-(b.price??1e9));
 function groups(){const g={};spare().forEach(c=>(g[c.artist]??=[]).push(c));return Object.entries(g).sort((a,b)=>b[1].length-a[1].length||a[0].localeCompare(b[0]))}
 function addPage(l){const p=cheap(l).slice(0,4).map(c=>c.id);while(p.length<4)p.push('');pages.push(p);return pages.length-1}
-function change(show){store('cas.pages',pages);drawBinder();if(show!=null)$('binder').querySelectorAll('.page')[show]?.scrollIntoView({block:'start'})}
+function change(show){store('cas.pages',pages);store('cas.later',later);drawBinder();if(show!=null)$('binder').querySelectorAll('.page')[show]?.scrollIntoView({block:'start'})}
 function pocket(i,j){
   if(sel&&sel[0]===i&&sel[1]===j)sel=null;
   else if(sel&&pages[sel[0]][sel[1]]){
@@ -293,7 +295,7 @@ function tray(i,j){
 const cheapFirst=(l,a)=>[...l].sort((x,y)=>(y.artist===a)-(x.artist===a)||x.artist.localeCompare(y.artist)||(x.price??1e9)-(y.price??1e9));
 function drawBinder(){
   const box=$('binder'),keep=box.scrollTop,navX=box.querySelector('.jump')?.scrollLeft||0,strip=box.querySelector('.strip')?.scrollLeft;
-  pages=pages.map(p=>p.map(id=>byId(id)?id:''));
+  const clean=l=>l.map(p=>p.map(id=>byId(id)?id:''));pages=clean(pages);later=clean(later).filter(p=>p.some(Boolean));
   const g=groups(),n=pages.flat().filter(Boolean).length;box.replaceChildren();
   if(!saved.length){box.append(el('p','','Save some cards first, then come back to arrange them into 4-pocket pages.'));return}
   box.append(el('p','',pages.length?`${pages.length} ${pages.length===1?'page':'pages'}, ${n} cards, $${pages.reduce((t,p)=>t+cost(p),0).toFixed(2)} total`:'Arrange your saved cards into 4-pocket pages. Start with an artist, or let me fill a few for you.'));
@@ -308,6 +310,7 @@ function drawBinder(){
   if(pages.length>1){
     const nav=el('div','jump');nav.setAttribute('aria-label','Go to a page');
     pages.forEach((p,i)=>nav.append(btn(`${i+1}. ${pageArtist(p)}`,()=>box.querySelectorAll('.page')[i].scrollIntoView({block:'start',behavior:'smooth'}))));
+    if(later.length)nav.append(btn(`Later (${later.length})`,()=>box.querySelector('.later').scrollIntoView({block:'start',behavior:'smooth'})));
     box.append(nav);
   }
   pages.forEach((p,i)=>{
@@ -335,7 +338,7 @@ function drawBinder(){
       const last=Math.max(...p.map(id=>own.findIndex(c=>c.id===id)));
       put([...own.slice(last+1),...own.slice(0,last+1)]);
     },`Show other cards by ${now}`));
-    const acts=el('div','acts2');acts.append(up,dn,btn('Delete',()=>{pages.splice(i,1);sel=null;change()},`Delete page ${i+1}`));
+    const acts=el('div','acts2');acts.append(up,dn,btn('Save for later',()=>{later.push(...pages.splice(i,1));sel=null;change()},`Save page ${i+1} for later`),btn('Delete',()=>{pages.splice(i,1);sel=null;change()},`Delete page ${i+1}`));
     const k=el('div','pockets');
     p.forEach((id,j)=>{
       const c=byId(id),b=btn(c?'':'Add card',()=>pocket(i,j),c?`${c.name}, ${money(c.price)}`:'Empty pocket');
@@ -344,6 +347,14 @@ function drawBinder(){
       k.append(b);
     });
     d.append(t,k);if(sel&&sel[0]===i)d.append(tray(i,sel[1]));d.append(acts);box.append(d);
+  });
+  if(later.length)box.append(el('h2','later',`Saved for later (${later.length})`));
+  later.forEach((p,i)=>{
+    const d=el('div','page'),t=el('div','top'),h=el('div'),k=el('div','pockets four'),acts=el('div','acts2');
+    h.append(el('b','',pageArtist(p)),el('small','',`$${cost(p).toFixed(2)}, not counted in the binder total`));t.append(h);
+    p.map(byId).filter(Boolean).forEach(c=>{const im=new Image();im.loading='lazy';im.alt=`${c.name}, ${money(c.price)}`;im.src=c.small;k.append(im)});
+    acts.append(btn('Put back in binder',()=>{pages.push(...later.splice(i,1));sel=null;change()}),btn('Delete',()=>{later.splice(i,1);change()},`Delete saved page ${i+1}`));
+    d.append(t,k,acts);box.append(d);
   });
   box.scrollTop=keep;const nv=box.querySelector('.jump');if(nv)nv.scrollLeft=navX;if(strip&&sel){const e=box.querySelector('.strip');if(e)e.scrollLeft=strip}
 }
