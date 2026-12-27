@@ -228,8 +228,9 @@ function drawSaved(){
   top.textContent=saved.length?`${saved.length} cards, ${sum(saved)} total`+(none?` (${none} without a price)`:''):'Nothing saved yet. Swipe right on a card to keep it here.';
   box.replaceChildren(top);
   if(saved.length){
+    const kept=new Set(saved.map(c=>c.id)),skips=[...seen].filter(id=>!kept.has(id));
     const a=document.createElement('a');a.className='move';a.textContent='Link to this list (open it on another device)';
-    a.href=location.pathname+'#list='+saved.map(c=>c.id).join(',')+(pages.length?'&pages='+pages.map(p=>p.join(',')).join(';'):'')+(later.length?'&later='+later.map(p=>p.join(',')).join(';'):'');box.append(a);
+    a.href=location.pathname+'#list='+saved.map(c=>c.id).join(',')+(pages.length?'&pages='+pages.map(p=>p.join(',')).join(';'):'')+(later.length?'&later='+later.map(p=>p.join(',')).join(';'):'')+(skips.length?'&skip='+skips.join(','):'');box.append(a);
   }
   Object.entries(by).sort((a,b)=>b[1].length-a[1].length).forEach(([a,l])=>{
     const h=document.createElement('h2');h.textContent=`${a}, ${sum(l)}`;
@@ -262,6 +263,7 @@ function importList(){
     if(!saved.some(s=>s.id===id))saved.push(c);
     seen.add(id);
   });
+  (parts.get('skip')||'').split(',').forEach(id=>{if(pool.has(id))seen.add(id)});
   // Bring over binder pages too, leaving out any card already in a page here.
   const used=new Set([...pages,...later].flat());
   const bring=(k,to)=>(parts.get(k)||'').split(';').filter(Boolean).forEach(t=>{
