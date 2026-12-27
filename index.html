@@ -104,12 +104,12 @@ const cardsBy=a=>[...pool.values()].filter(c=>c.artist===a&&fits(c));
 const left=a=>cardsBy(a).filter(c=>!seen.has(c.id));
 
 function rank(){
-  const n={},liked={};
-  for(const c of pool.values())if(fits(c)&&!seen.has(c.id))n[c.artist]=(n[c.artist]||0)+1;
+  const n={},art={},liked={};
+  for(const c of pool.values())if(fits(c)&&!seen.has(c.id)){n[c.artist]=(n[c.artist]||0)+1;if(!c.promo)art[c.artist]=(art[c.artist]||0)+1}
   saved.forEach(c=>liked[c.artist]=(liked[c.artist]||0)+1);
   const f=a=>{const i=FIRST.findIndex(x=>x.toLowerCase()===a.toLowerCase());return i<0?99:i};
-  // Your starting artists, then artists you have saved most, then whoever has the most cards.
-  artists=Object.keys(n).sort((a,b)=>f(a)-f(b)||(liked[b]||0)-(liked[a]||0)||n[b]-n[a]||a.localeCompare(b));
+  // Your starting artists, then artists you have saved most, then whoever has the most full-art cards.
+  artists=Object.keys(n).filter(a=>art[a]||f(a)<99||liked[a]).sort((a,b)=>f(a)-f(b)||(liked[b]||0)-(liked[a]||0)||(art[b]||0)-(art[a]||0)||a.localeCompare(b));
   $('pick').replaceChildren(new Option('Choose an artist',''),
     ...[...artists].sort((a,b)=>a.localeCompare(b)).map(a=>new Option(`${a} (${n[a]})`,a)));
 }
@@ -153,9 +153,15 @@ function draw(loading){
     return;
   }
   const im=new Image();im.alt=`${c.name}, illustrated by ${c.artist}`;im.draggable=false;
-  im.onerror=()=>{if(im.src!==c.small)im.src=c.small;else msg('No picture available for this card.')};
+  im.onerror=()=>{if(im.src!==c.small)im.src=c.small;else noPicture(c)};
   im.src=c.large;$('stage').replaceChildren(im);
   if(deck[pos+1])new Image().src=deck[pos+1].large;
+}
+// Drop a card that has no picture and move straight to the next one.
+function noPicture(c){
+  if(!navigator.onLine)return msg("You're offline, so the art can't load.",'Try again',()=>draw());
+  pool.delete(c.id);const i=deck.indexOf(c);if(i<0)return;
+  deck.splice(i,1);if(i===pos)draw();else if(i<pos)pos--;
 }
 function act(keep){
   const c=deck[pos];if(!c||busy)return;busy=true;
