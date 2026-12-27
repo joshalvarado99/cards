@@ -185,7 +185,7 @@ function draw(loading){
 function noPicture(c){
   if(!navigator.onLine)return msg("You're offline, so the art can't load.",'Try again',()=>draw());
   pool.delete(c.id);const i=deck.indexOf(c);if(i<0)return;
-  deck.splice(i,1);if(i===pos)draw();else if(i<pos)pos--;
+  deck.splice(i,1);if(!deck.length)nextArtist();else if(i===pos)draw();else if(i<pos)pos--;
 }
 function act(keep){
   const c=deck[pos];if(!c||busy)return;busy=true;
