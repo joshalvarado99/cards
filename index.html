@@ -62,8 +62,8 @@ h2{font-size:18px;margin:22px 0 8px}
 <section id="saved" hidden></section>
 </main>
 <script>
-const API='https://api.pokemontcg.io/v2/cards';
-const FIELDS='id,name,number,artist,rarity,set,images,tcgplayer';
+const API='https://api.tcgdex.net/v2/en/cards/';
+const today=new Date().toLocaleDateString('en-CA');
 // Artists of the cards you liked first. Edit this list to change who comes up first.
 const FIRST=['akagi','Bun Toujo','Mitsuhiro Arita'];
 const $=id=>document.getElementById(id);
@@ -73,32 +73,35 @@ let saved=load('cas.saved',[]),seen=new Set(load('cas.seen',[]));
 let pool=new Map(),artists=[],artist='',deck=[],pos=0,busy=false;
 
 const money=p=>p==null?'No price':'$'+p.toFixed(2);
-function price(c){
-  const v=Object.values(c.tcgplayer?.prices||{}).map(x=>x.market??x.mid).filter(x=>x!=null);
-  return v.length?Math.min(...v):null;
+// cards.json rows: [id, name, number, artist, set, isPromo]
+const folder=id=>/^(sv\d|svp)/.test(id)?'sv':'me';
+const card=([id,name,number,artist,set,promo])=>{
+  const k=id.lastIndexOf('-'),b=`https://assets.tcgdex.net/en/${folder(id)}/${id.slice(0,k)}/${id.slice(k+1)}`;
+  return{id,name,number,artist,set,promo,small:b+'/low.webp',large:b+'/high.webp',price:undefined,
+    url:'https://www.tcgplayer.com/search/pokemon/product?q='+encodeURIComponent(`${name} ${number}`)};
+};
+// Prices are looked up as you reach each artist and kept for the day.
+let prices=load('cas.prices',{});
+if(prices.day!==today)prices={day:today,p:{}};
+function setPrice(c,[p,pid]){c.price=p;if(pid)c.url='https://www.tcgplayer.com/product/'+pid}
+async function getPrice(c){
+  if(prices.p[c.id])return setPrice(c,prices.p[c.id]);
+  const stop=new AbortController(),t=setTimeout(()=>stop.abort(),8000);
+  try{
+    const r=await fetch(API+encodeURIComponent(c.id),{signal:stop.signal});
+    if(!r.ok)return;
+    const tp=(await r.json()).pricing?.tcgplayer||{};
+    const v=Object.values(tp).filter(x=>x&&typeof x==='object').map(x=>({p:x.marketPrice??x.midPrice,id:x.productId})).filter(x=>x.p!=null).sort((a,b)=>a.p-b.p)[0];
+    prices.p[c.id]=[v?.p??null,v?.id??null];setPrice(c,prices.p[c.id]);
+  }catch{}finally{clearTimeout(t)}
 }
-const slim=c=>({id:c.id,name:c.name,number:c.number,artist:c.artist||'Unknown artist',set:c.set?.name||'',
-  small:c.images?.small,large:c.images?.large||c.images?.small,price:price(c),date:c.tcgplayer?.updatedAt||'',url:c.tcgplayer?.url||''});
-async function query(q){
-  let out=[],page=1,total=1;
-  while(out.length<total){
-    let r,err;
-    for(let t=0;t<3;t++){
-      if(t)await new Promise(k=>setTimeout(k,1500*t));
-      try{r=await fetch(API+'?'+new URLSearchParams({q,select:FIELDS,pageSize:100,page}));err=null;if(r.ok||r.status<500)break}
-      catch(e){err=e;r=null}
-    }
-    if(err)throw Error('This page could not reach the card database. App previews block it, so open the page from a web link in Safari or Chrome');
-    if(!r.ok)throw Error('The card database is having trouble (error '+r.status+')');
-    const j=await r.json(); total=j.totalCount||0;
-    if(!j.data?.length)break;
-    out.push(...j.data); page++;
-  }
-  return out;
+async function priceArtist(a){
+  await Promise.all([...pool.values()].filter(c=>c.artist===a&&c.price===undefined).map(getPrice));
+  store('cas.prices',prices);
 }
-const add=cs=>cs.forEach(c=>{const s=slim(c);if(s.small)pool.set(s.id,s)});
 const fits=c=>c.price==null||c.price<=+$('max').value;
 const cardsBy=a=>[...pool.values()].filter(c=>c.artist===a&&fits(c));
+const left=a=>cardsBy(a).filter(c=>!seen.has(c.id));
 
 function rank(){
   const n={},liked={};
@@ -110,38 +113,47 @@ function rank(){
   $('pick').replaceChildren(new Option('Choose an artist',''),
     ...[...artists].sort((a,b)=>a.localeCompare(b)).map(a=>new Option(`${a} (${n[a]})`,a)));
 }
-function open(a){
-  artist=a||''; pos=0;
-  deck=cardsBy(artist).filter(c=>!seen.has(c.id)).sort((x,y)=>(x.price??1e9)-(y.price??1e9));
-  $('pick').value=artist; draw();
+let turn=0;
+async function open(a){
+  const me=++turn;artist=a||'';pos=0;deck=[];draw(true);
+  if(artist)await priceArtist(artist);
+  if(me!==turn)return;
+  deck=left(artist).sort((x,y)=>x.promo-y.promo||(x.price??1e9)-(y.price??1e9));
+  $('pick').value=artist;draw();
+  const n=following()[0];if(n)priceArtist(n);
 }
-function nextArtist(){
-  const old=artist,i=artists.indexOf(old);
-  const order=[...artists.slice(i+1),...artists.slice(0,Math.max(i,0))];
-  const a=order.find(x=>x!==old&&cardsBy(x).some(c=>!seen.has(c.id)));
-  open(a);
+function following(){
+  const i=artists.indexOf(artist);
+  return[...artists.slice(i+1),...artists.slice(0,Math.max(i,0))].filter(x=>x!==artist&&left(x).length);
+}
+async function nextArtist(){
+  // Skip past artists who turn out to have nothing in the price range.
+  const me=++turn;$('stage').replaceChildren();msg('Finding the next artist...');
+  for(const a of following()){await priceArtist(a);if(me!==turn)return;if(left(a).length)return open(a)}
+  open('');
 }
 function msg(t,label,fn){
   const p=document.createElement('p');p.textContent=t;
   if(label){const b=document.createElement('button');b.textContent=label;b.onclick=fn;p.append(document.createElement('br'),document.createElement('br'),b)}
   $('stage').replaceChildren(p);
 }
-function draw(){
+function draw(loading){
   const c=deck[pos];
   $('aName').textContent=artist;
   $('aPos').textContent=c?`Card ${pos+1} of ${deck.length}`:'';
   $('cName').textContent=c?.name||'';
-  $('cSet').textContent=c?`${c.set} #${c.number}`+(c.date?`, price from ${c.date}`:''):'';
+  $('cSet').textContent=c?`${c.set} #${c.number}`:'';
   $('cPrice').textContent=c?money(c.price):'';
   $('skip').disabled=$('save').disabled=!c; $('undo').disabled=!pos;
   $('tabSaved').textContent=`Saved (${saved.length})`;
+  if(loading&&artist)return msg('Checking prices...');
   if(!c){
     if(artist)msg(`That's everything by ${artist} at this price.`,'Next artist',nextArtist);
     else msg('No cards left at this price.','Show skipped cards again',()=>{seen.clear();store('cas.seen',[]);rank();open(artists[0])});
     return;
   }
   const im=new Image();im.alt=`${c.name}, illustrated by ${c.artist}`;im.draggable=false;
-  im.onerror=()=>{if(im.src!==c.small)im.src=c.small};
+  im.onerror=()=>{if(im.src!==c.small)im.src=c.small;else msg('No picture available for this card.')};
   im.src=c.large;$('stage').replaceChildren(im);
   if(deck[pos+1])new Image().src=deck[pos+1].large;
 }
@@ -204,13 +216,12 @@ addEventListener('keydown',e=>{if($('swipe').hidden||e.target.tagName==='SELECT'
   if(e.key==='ArrowRight')act(true);if(e.key==='ArrowLeft')act(false)});
 
 async function start(){
-  $('next').disabled=true;draw();msg('Loading card art. The first load can take a little while.');
+  $('next').disabled=true;draw();msg('Loading cards...');
   try{
-    add(await query('(rarity:"Illustration Rare" OR rarity:"Special Illustration Rare")'));
-    // Also bring in Scarlet & Violet promos, which is where the Mewtwo and Kingdra live.
-    try{add(await query('set.id:svp'))}catch{}
+    const r=await fetch('cards.json');if(!r.ok)throw 0;
+    (await r.json()).map(card).forEach(c=>{if(prices.p[c.id])setPrice(c,prices.p[c.id]);pool.set(c.id,c)});
     $('next').disabled=false;rank();open(artists[0]);
-  }catch(e){msg(`Couldn't load the cards. ${e.message}.`,'Try again',start)}
+  }catch{msg("Couldn't load the card list. Check your connection and try again.",'Try again',start)}
 }
 start();
 </script>
