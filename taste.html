@@ -154,6 +154,10 @@ async function report(){
   tb.push(['Artist history alone (artists already seen)',mean(ah).toFixed(3),`${Math.min(...ah).toFixed(3)} to ${Math.max(...ah).toFixed(3)}`,'-']);
   table('How predictable are you?','AUC: 0.5 is a coin flip, 1.0 is perfect. Tested on artists the model had not seen, except the last row.',['Features','AUC','Range over 3 runs','AUC, IR only'],tb);
   const full=fit(X,y,.03),un=C.filter(c=>!seen.has(c.id)&&!saved.has(c.id)&&F[c.id]&&!c.promo),sc=c=>full.score([...mf(c),...F[c.id].c,...(clip?P.map(p=>dot(F[c.id].e,p)*10):[])]);
+  // #top=N: the best N unseen cards as a contact sheet, leaving out any shown in a swipe list.
+  if(H.get('top')){const shown=new Set(Object.values(load('cas.lists',{})).flatMap(l=>l.ids));
+    const l=un.filter(c=>!shown.has(c.id)).map(c=>[sc(c),c]).sort((a,b)=>b[0]-a[0]);$('out').replaceChildren();say(`Top ${Math.min(+H.get('top'),l.length)} of ${l.length} unseen cards`);
+    sheet(l.slice(+H.get('from')||0,+H.get('top')).map(([s,c])=>[c,(100/(1+Math.exp(-s))).toFixed(0)+'% '+c.m[4]+' '+(price[c.id]?.[0]!=null?'$'+price[c.id][0]:'')]));return}
   table('Unseen cards you might like','Ranked by the combined model.',['Card','Artist','Set','Match'],un.map(c=>[sc(c),c]).sort((a,b)=>b[0]-a[0]).slice(0,24).map(([s,c])=>[c.name+' '+c.id,c.artist,c.set,(100/(1+Math.exp(-s))).toFixed(0)+'%']));
   const sug=load('cas.suggested',[]);
   if(sug.length)table('Suggested pages: what you kept','Kept means the card is still in your binder. Later means you saved its page for later.',['Page','Card','Status','Model match'],sug.flatMap(x=>x.pages.flatMap((p,i)=>p.map(id=>{const c=by.get(id);return[x.names[i]||'Page',c.name,binder.has(id)?'kept':load('cas.later',[]).flat().includes(id)?'later':'cut',(100/(1+Math.exp(-sc(c)))).toFixed(0)+'%']}))));
