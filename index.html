@@ -37,7 +37,12 @@ small,.dim{color:var(--dim);font-size:14px}
 .page{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:12px;margin-top:16px}
 .top{display:flex;align-items:center;gap:6px;margin-bottom:10px}
 .top div{flex:1;min-width:0}.top b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.top button{min-width:44px;padding:0 10px;background:var(--bg)}
+.top select{width:100%;font-weight:600;background:var(--bg);margin-bottom:4px}.top button{font-size:14px;background:var(--bg);align-self:flex-start}
+.acts2{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-top:10px}.acts2 button{background:var(--bg);font-size:14px;padding:0 4px}
+.jump{position:sticky;top:0;z-index:2;display:flex;gap:8px;overflow-x:auto;background:var(--bg);margin:0 -14px;padding:10px 14px}
+.jump button{flex:none;font-size:14px}
+.page{scroll-margin-top:72px}
+.page.moved{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent)}
 .pockets{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
 .pockets button{padding:0;border:2px dashed var(--line);border-radius:10px;aspect-ratio:63/88;overflow:hidden;background:var(--bg);color:var(--dim)}
 .pockets button.full{border-style:solid;border-color:transparent}
@@ -281,7 +286,7 @@ function tray(i,j){
 }
 const cheapFirst=(l,a)=>[...l].sort((x,y)=>(y.artist===a)-(x.artist===a)||x.artist.localeCompare(y.artist)||(x.price??1e9)-(y.price??1e9));
 function drawBinder(){
-  const box=$('binder'),keep=box.scrollTop,strip=box.querySelector('.strip')?.scrollLeft;
+  const box=$('binder'),keep=box.scrollTop,navX=box.querySelector('.jump')?.scrollLeft||0,strip=box.querySelector('.strip')?.scrollLeft;
   pages=pages.map(p=>p.map(id=>byId(id)?id:''));
   const g=groups(),n=pages.flat().filter(Boolean).length;box.replaceChildren();
   if(!saved.length){box.append(el('p','','Save some cards first, then come back to arrange them into 4-pocket pages.'));return}
@@ -294,12 +299,37 @@ function drawBinder(){
     const top=g.filter(x=>x[1].length>3).slice(0,10);
     if(top.length){const b=btn(`Fill ${top.length} ${top.length===1?'page':'pages'} from my top artists`,()=>{top.forEach(x=>addPage(x[1]));change(0)});b.style.cssText='width:100%;margin-top:10px';box.append(b)}
   }
+  if(pages.length>1){
+    const nav=el('div','jump');nav.setAttribute('aria-label','Go to a page');
+    pages.forEach((p,i)=>nav.append(btn(`${i+1}. ${pageArtist(p)}`,()=>box.querySelectorAll('.page')[i].scrollIntoView({block:'start',behavior:'smooth'}))));
+    box.append(nav);
+  }
   pages.forEach((p,i)=>{
     const d=el('div','page'),t=el('div','top'),h=el('div');
-    h.append(el('b','',pageArtist(p)),el('small','',`Page ${i+1}, $${cost(p).toFixed(2)}`));
-    const mv=k=>()=>{[pages[i],pages[i+k]]=[pages[i+k],pages[i]];sel=null;change(i+k)};
-    const up=btn('\u2191',mv(-1),'Move page up'),dn=btn('\u2193',mv(1),'Move page down');up.disabled=!i;dn.disabled=i===pages.length-1;
-    t.append(h,up,dn,btn('Delete',()=>{pages.splice(i,1);sel=null;change()},`Delete page ${i+1}`));
+    // Artist menu: swaps this page's four cards on the spot.
+    const now=pageArtist(p),who=el('select');who.setAttribute('aria-label',`Artist for page ${i+1}`);
+    const mine=p.map(byId).filter(Boolean).filter(c=>c.artist===now),own=cheap([...mine,...spare().filter(c=>c.artist===now)]);
+    who.append(new Option(mine.length?`${now} (${own.length})`:now,''),...g.filter(x=>x[0]!==now).map(([a,l])=>new Option(`${a} (${l.length})`,a)));
+    const put=l=>{const q=l.slice(0,4).map(c=>c.id);while(q.length<4)q.push('');pages[i]=q;sel=null;change()};
+    who.onchange=()=>{if(who.value)put(cheap(g.find(x=>x[0]===who.value)[1]))};
+    const others=own.filter(c=>!p.includes(c.id));
+    h.append(who,el('small','',`Page ${i+1} of ${pages.length}, $${cost(p).toFixed(2)}`));
+    const mv=k=>()=>{
+      // Keep the page you moved in the same spot on screen, so you can tap again.
+      const was=d.getBoundingClientRect().top;
+      [pages[i],pages[i+k]]=[pages[i+k],pages[i]];sel=null;change();
+      const e=box.querySelectorAll('.page')[i+k];
+      box.scrollTop+=e.getBoundingClientRect().top-was;
+      e.classList.add('moved');setTimeout(()=>e.classList.remove('moved'),900);
+    };
+    const up=btn('Move up',mv(-1),`Move page ${i+1} up`),dn=btn('Move down',mv(1),`Move page ${i+1} down`);up.disabled=!i;dn.disabled=i===pages.length-1;
+    t.append(h);
+    // Next cards by the same artist; the ones on the page go to the back of the line.
+    if(mine.length&&others.length)t.append(btn('Other cards',()=>{
+      const last=Math.max(...p.map(id=>own.findIndex(c=>c.id===id)));
+      put([...own.slice(last+1),...own.slice(0,last+1)]);
+    },`Show other cards by ${now}`));
+    const acts=el('div','acts2');acts.append(up,dn,btn('Delete',()=>{pages.splice(i,1);sel=null;change()},`Delete page ${i+1}`));
     const k=el('div','pockets');
     p.forEach((id,j)=>{
       const c=byId(id),b=btn(c?'':'Add card',()=>pocket(i,j),c?`${c.name}, ${money(c.price)}`:'Empty pocket');
@@ -307,9 +337,9 @@ function drawBinder(){
       if(c){const im=new Image();im.loading='lazy';im.alt='';im.draggable=false;im.src=c.large;b.append(im)}
       k.append(b);
     });
-    d.append(t,k);if(sel&&sel[0]===i)d.append(tray(i,sel[1]));box.append(d);
+    d.append(t,k);if(sel&&sel[0]===i)d.append(tray(i,sel[1]));d.append(acts);box.append(d);
   });
-  box.scrollTop=keep;if(strip&&sel){const e=box.querySelector('.strip');if(e)e.scrollLeft=strip}
+  box.scrollTop=keep;const nv=box.querySelector('.jump');if(nv)nv.scrollLeft=navX;if(strip&&sel){const e=box.querySelector('.strip');if(e)e.scrollLeft=strip}
 }
 function tab(s){
   const v=s===true?'saved':s||'swipe';
