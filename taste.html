@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Card Taste Report</title>
+<style>
+body{margin:0 auto;max-width:1100px;padding:16px;background:#14171c;color:#f1f3f5;font:16px/1.45 system-ui,sans-serif}
+a{color:#f0c674}h1{font-size:24px;margin:0 0 4px}h2{font-size:18px;margin:26px 0 6px}
+.s{overflow-x:auto}table{border-collapse:collapse;font-size:14px;width:100%}td,th{text-align:left;padding:4px 10px 4px 0;border-bottom:1px solid #363d48;white-space:nowrap}
+#sheet{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:8px}#sheet figure{margin:0;font-size:12px;line-height:1.25}#sheet img{width:100%;border-radius:5px;display:block}
+.d{color:#a9b2bf;font-size:14px}
+</style></head><body>
+<h1>Card Taste Report</h1><p class="d"><a href="./">Back to the app</a>. Everything here runs in this browser, using the swipes saved in it.</p>
+<p id="st" role="status">Starting...</p><div id="out"></div><div id="sheet"></div>
+<script type="module">
+const LIB='https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1',MODEL='Xenova/clip-vit-base-patch32';
+const $=i=>document.getElementById(i),say=t=>{$('st').textContent=t};
+const load=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch{return d}},store=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){console.warn(e)}};
+const H=new URLSearchParams(location.hash.slice(1).replace(/\+/g,'%2B'));
+const [rows,meta]=await Promise.all(['cards.json','meta.json'].map(f=>fetch(f).then(r=>r.json())));
+const C=rows.map(([id,name,num,artist,set,promo],i)=>({i,id,name,artist,set,promo,m:meta[id]})),by=new Map(C.map(c=>[c.id,c]));
+const url=id=>{const k=id.lastIndexOf('-');return`https://assets.tcgdex.net/en/${/^sv/.test(id)?'sv':'me'}/${id.slice(0,k)}/${id.slice(k+1)}/low.webp`};
+const saved=new Set(load('cas.saved',[]).map(c=>c.id)),seen=new Set(load('cas.seen',[])),pages=load('cas.pages',[]),binder=new Set(pages.flat().filter(Boolean)),price=load('cas.prices',{}).p||{};
+function sheet(l){$('sheet').replaceChildren(...l.map(([c,t])=>{const f=document.createElement('figure'),i=new Image(),p=document.createElement('figcaption');i.src=url(c.id);i.alt=c.name;p.textContent=`${c.name} ${c.id} ${t||''}`;f.append(i,p);return f}))}
+function table(title,note,head,body){
+  const h=document.createElement('h2'),n=document.createElement('p'),w=document.createElement('div'),t=document.createElement('table');h.textContent=title;n.textContent=note;n.className='d';w.className='s';
+  for(const [k,r] of [head,...body].entries()){const tr=t.insertRow();r.forEach(v=>{const e=document.createElement(k?'td':'th');e.textContent=v;tr.append(e)})}
+  w.append(t);$('out').append(h,n,w);
+}
+// ---------- colour and texture of the art window (above the card text) ----------
+const cv=document.createElement('canvas');cv.width=96;cv.height=74;const cx=cv.getContext('2d',{willReadFrequently:true});
+const CN=['brightness','contrast','saturation','dark areas','warm colors','red-orange','yellow','green','blue','purple-pink','edge detail','black outlines','color variety'];
+const getImg=id=>new Promise((ok,no)=>{const i=new Image();i.crossOrigin='anonymous';i.onload=()=>ok(i);i.onerror=no;i.src=url(id)});
+function colour(im){
+  const W=96,HH=74;cx.drawImage(im,im.width*.06,im.height*.1,im.width*.88,im.height*.46,0,0,W,HH);
+  const d=cx.getImageData(0,0,W,HH).data,L=new Float32Array(W*HH);let s=0,ss=0,sat=0,dark=0,b=[0,0,0,0,0],col=0,warm=0;const pal=new Set();
+  for(let i=0;i<W*HH;i++){const r=d[i*4]/255,g=d[i*4+1]/255,u=d[i*4+2]/255,mx=Math.max(r,g,u),mn=Math.min(r,g,u),k=mx-mn,l=.299*r+.587*g+.114*u;
+    L[i]=l;s+=l;ss+=l*l;sat+=mx?k/mx:0;if(l<.22)dark++;pal.add((r*5|0)*36+(g*5|0)*6+(u*5|0));
+    if(k>.12){let h=mx===r?((g-u)/k+6)%6:mx===g?(u-r)/k+2:(r-g)/k+4;h*=60;col++;if(h<70||h>330)warm++;b[h<40||h>=345?0:h<70?1:h<165?2:h<255?3:4]++}}
+  const n=W*HH;let e=0,o=0;
+  for(let y=1;y<HH-1;y++)for(let x=1;x<W-1;x++){const i=y*W+x,gx=L[i+1]-L[i-1],gy=L[i+W]-L[i-W],q=Math.hypot(gx,gy);e+=q;if(L[i]<.2&&Math.max(L[i+1],L[i-1],L[i+W],L[i-W],L[Math.min(i+2,n-1)],L[Math.max(i-2,0)])>.45)o++}
+  const m=s/n;return[m,Math.sqrt(Math.max(0,ss/n-m*m)),sat/n,dark/n,col?warm/col:0,...b.map(v=>v/n),e/n,o/n,pal.size].map(v=>+v.toFixed(4));
+}
+// ---------- CLIP ----------
+const PAIRS=[
+ ['night scene',['an illustration of a dark night scene','a moonlit night'],['an illustration of a bright sunny day','a sunny daytime scene']],
+ ['creepy',['a creepy eerie haunted illustration','a scary ghostly scene'],['a cute cheerful happy illustration','an adorable friendly scene']],
+ ['funny or weird',['a funny silly weird illustration','a goofy surreal cartoon'],['a serious dramatic heroic illustration','an epic majestic scene']],
+ ['indoors',['an illustration of the inside of a room','a cozy indoor scene with furniture'],['an illustration of an outdoor landscape','an outdoor nature scene']],
+ ['city or street',['an illustration of a city street with buildings','a town alley'],['an illustration of wild nature','a wilderness without buildings']],
+ ['forest and plants',['an illustration of a forest with trees and plants'],['an illustration with an empty plain background']],
+ ['water',['an illustration of the sea, a lake or underwater'],['an illustration of dry land']],
+ ['bold cartoon outlines',['a flat cartoon drawing with thick black outlines','a comic book ink drawing'],['a soft realistic digital painting','a painterly illustration without outlines']],
+ ['small figure, big scenery',['a tiny creature in a vast wide landscape','a wide shot with a small character far away'],['a close-up portrait of a creature filling the frame','a large creature up close']],
+ ['calm',['a calm quiet peaceful resting scene'],['an intense action battle scene with energy and explosions']],
+ ['busy and detailed',['a busy cluttered highly detailed illustration'],['a simple minimal illustration with empty space']],
+ ['people in it',['an illustration with a human person in it','a trainer standing with a creature'],['an illustration of a creature alone with no people']],
+ ['group of characters',['an illustration of many creatures together'],['an illustration of one single creature alone']],
+ ['traditional or handmade look',['a watercolor or colored pencil drawing on paper','a hand-drawn traditional art piece'],['a shiny 3D computer render','glossy digital CGI']]];
+const PN=PAIRS.map(p=>p[0]);
+let lib,tok,txt;
+async function text(l){
+  lib??=await import(LIB);
+  if(!txt){say('Loading the text model...');tok=await lib.AutoTokenizer.from_pretrained(MODEL);txt=await lib.CLIPTextModelWithProjection.from_pretrained(MODEL,{dtype:'q8'})}
+  const{text_embeds:e}=await txt(tok(l,{padding:true,truncation:true}));const D=e.dims[1];
+  return l.map((_,i)=>unit(Array.from(e.data.slice(i*D,(i+1)*D))));
+}
+const unit=v=>{const n=Math.hypot(...v)||1;return v.map(x=>x/n)},dot=(a,b)=>{let s=0;for(let i=0;i<a.length;i++)s+=a[i]*b[i];return s};
+const db=await new Promise((ok,no)=>{const r=indexedDB.open('taste',1);r.onupgradeneeded=()=>r.result.createObjectStore('f');r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)});
+const dget=k=>new Promise(ok=>{const r=db.transaction('f').objectStore('f').get(k);r.onsuccess=()=>ok(r.result)}),dput=(k,v)=>new Promise(ok=>{const t=db.transaction('f','readwrite');t.objectStore('f').put(v,k);t.oncomplete=ok});
+async function features(){
+  const F=await dget('v1')||{};let todo=C.filter(c=>F[c.id]===undefined);
+  if(todo.length){
+    let proc,vis;
+    if(!self.NOCLIP)try{say('Loading the image model (about 90 MB, first time only)...');lib??=await import(LIB);proc=await lib.AutoProcessor.from_pretrained(MODEL);vis=await lib.CLIPVisionModelWithProjection.from_pretrained(MODEL,{dtype:'q8'})}catch(e){$('out').append('Image model unavailable: '+e.message)}
+    let k=0;const t0=performance.now();
+    for(let q=0;q<todo.length;q+=8){
+      const g=todo.slice(q,q+8),im=await Promise.all(g.map(c=>getImg(c.id).catch(()=>null)));const ok=[],raw=[];
+      g.forEach((c,j)=>{if(!im[j]){F[c.id]=null;return}
+        const e=F[c.id]={c:colour(im[j])};ok.push(e);
+        if(vis){const z=document.createElement('canvas');z.width=z.height=224;const y=z.getContext('2d');y.drawImage(im[j],im[j].width*.06,im[j].height*.1,im[j].width*.88,im[j].height*.5,0,0,224,224);
+          const p=y.getImageData(0,0,224,224);raw.push(new lib.RawImage(p.data,224,224,4).rgb())}});
+      if(vis&&raw.length){const{image_embeds:e}=await vis(await proc(raw)),D=e.dims[1];ok.forEach((o,j)=>o.e=Float32Array.from(unit(Array.from(e.data.slice(j*D,(j+1)*D)))))}
+      k+=g.length;say(`Looking at the art: ${k} of ${todo.length} cards, ${Math.round((performance.now()-t0)/1000)} seconds so far`);
+      if(k%80===0)await dput('v1',F);
+      await new Promise(r=>setTimeout(r));
+    }
+    await dput('v1',F);
+  }
+  return F;
+}
+// ---------- stats ----------
+let seed=7;const rnd=()=>{seed=(seed*1664525+1013904223)>>>0;return seed/4294967296};
+const shuffle=a=>{a=[...a];for(let i=a.length-1;i>0;i--){const j=rnd()*(i+1)|0;[a[i],a[j]]=[a[j],a[i]]}return a};
+const mean=a=>a.reduce((s,x)=>s+x,0)/(a.length||1),vr=a=>{const m=mean(a);return a.reduce((s,x)=>s+(x-m)**2,0)/Math.max(1,a.length-1)};
+const eff=(a,b)=>(mean(a)-mean(b))/(Math.sqrt((vr(a)*(a.length-1)+vr(b)*(b.length-1))/Math.max(1,a.length+b.length-2))||1);
+function auc(s,y){if(s.some(v=>!Number.isFinite(v)))throw Error('bad score');const o=s.map((v,i)=>[v,y[i]]).sort((a,b)=>a[0]-b[0]);let r=0,p=0;for(let i=0;i<o.length;){let j=i;while(j<o.length&&o[j][0]===o[i][0])j++;const k=(i+j+1)/2;for(;i<j;i++)if(o[i][1]){r+=k;p++}}const n=o.length-p;return(r-p*(p+1)/2)/(p*n)}
+function fit(X,y,l2,it=250){
+  const p=X[0].length,mu=Array(p).fill(0),sd=Array(p).fill(0);X.forEach(r=>r.forEach((v,j)=>mu[j]+=v/X.length));X.forEach(r=>r.forEach((v,j)=>sd[j]+=(v-mu[j])**2/X.length));for(let j=0;j<p;j++)sd[j]=Math.sqrt(sd[j])||1;
+  const Z=X.map(r=>Float64Array.from(r,(v,j)=>(v-mu[j])/sd[j])),w=new Float64Array(p),vw=new Float64Array(p);let b=Math.log(mean(y)/(1-mean(y))),vb=0;const n=X.length,lr=Math.min(.5,8/p);
+  for(let t=0;t<it;t++){const g=new Float64Array(p);let gb=0;for(let i=0;i<n;i++){const e=1/(1+Math.exp(-(b+dot(Z[i],w))))-y[i];gb+=e;for(let j=0;j<p;j++)g[j]+=e*Z[i][j]}
+    for(let j=0;j<p;j++){vw[j]=.9*vw[j]-lr*(g[j]/n+l2*w[j]);w[j]+=vw[j]}vb=.9*vb-lr*gb/n;b+=vb}
+  return{w,score:r=>b+r.reduce((s,v,j)=>s+(v-mu[j])/sd[j]*w[j],0)};
+}
+function cv5(X,y,groups,l2){const A=[];for(let r=0;r<3;r++){const u=shuffle([...new Set(groups)]),f=new Map(u.map((g,i)=>[g,i%5])),s=Array(y.length);for(let k=0;k<5;k++){const tr=[],te=[];groups.forEach((g,i)=>(f.get(g)===k?te:tr).push(i));const m=fit(tr.map(i=>X[i]),tr.map(i=>y[i]),l2);te.forEach(i=>s[i]=m.score(X[i]))}A.push(auc(s,y))}return[mean(A),Math.min(...A),Math.max(...A)]}
+// ---------- run ----------
+const F=await features();
+if(H.get('sheet')){say('Cards');sheet(H.get('sheet').split(',').map(i=>[by.get(i)]).filter(x=>x[0]))}
+else if(H.get('find')){
+  const[p,n]=H.get('find').split('|');const T=await text([p,n||'a pokemon card']);const only=H.get('from'),cap=+H.get('max')||1e9;
+  const l=C.filter(c=>F[c.id]?.e&&!binder.has(c.id)&&(only!=='saved'||saved.has(c.id))&&(only!=='new'||!saved.has(c.id))&&!(c.promo&&H.get('promo')==='no')).map(c=>[dot(F[c.id].e,T[0])-dot(F[c.id].e,T[1])*(n?1:.5),c]).sort((a,b)=>b[0]-a[0]).slice(0,+H.get('n')||40);
+  say(`Closest to: ${p}`);sheet(l.map(([s,c])=>[c,(saved.has(c.id)?'saved ':seen.has(c.id)?'skipped ':'unseen ')+(price[c.id]?.[0]!=null?'$'+price[c.id][0]:'')]));
+}else await report().catch(e=>{say('Something went wrong: '+e.message)});
+async function report(){
+  // Cards Claude added at your request were never swiped, so they are left out.
+  const ADDED=new Set(['me01-148','sv10.5w-102','sv06.5-068','sv06.5-069','sv06.5-070']);
+  const S=C.filter(c=>seen.has(c.id)&&!ADDED.has(c.id)&&F[c.id]),y=S.map(c=>saved.has(c.id)?1:0);
+  if(y.filter(Boolean).length<20){say('Swipe on more cards first. This needs at least 20 saves.');return}
+  const clip=S.every(c=>F[c.id].e);let P;
+  if(clip){const T=await text(PAIRS.flatMap(p=>[...p[1],...p[2]]));let k=0;P=PAIRS.map(p=>{const a=p[1].map(()=>T[k++]),b=p[2].map(()=>T[k++]);const v=a[0].map((_,j)=>mean(a.map(x=>x[j]))-mean(b.map(x=>x[j])));return v})}
+  say('Comparing what you saved with what you skipped...');await new Promise(r=>setTimeout(r,30));
+  const T=['Psychic','Water','Grass','Darkness','Fire','Colorless','Lightning','Fighting','Metal','Dragon'];
+  const MN=['Illustration Rare','Special Illustration Rare','promo','ex card','Trainer card','Basic','Stage 1','Stage 2','HP','Gen 1','Gen 2-3','Gen 4-5','Gen 6-7','Gen 8-9',...T.map(t=>t+' type')];
+  const mf=c=>{const[t,st,hp,cat,r,g,ex]=c.m;return[r==='I',r==='S',r==='P',ex,cat==='T',st==='Basic',st==='Stage1',st==='Stage2',hp/100,g===1,g===2||g===3,g===4||g===5,g===6||g===7,g>=8,...T.map(x=>x===t)].map(Number)};
+  const M=S.map(mf),K=S.map(c=>F[c.id].c),E=clip?S.map(c=>F[c.id].e):null,Q=clip?E.map(e=>P.map(p=>dot(e,p)*10)):S.map(()=>[]);
+  const names=[...MN,...CN,...(clip?PN:[])],kind=[...MN.map(()=>'card'),...CN.map(()=>'color'),...PN.map(()=>'scene')],X=S.map((_,i)=>[...M[i],...K[i],...Q[i]]);
+  const art=S.map(c=>c.artist),pr=S.map(c=>price[c.id]?.[0]);
+  const pos=y.map((v,i)=>v?i:-1).filter(i=>i>=0),neg=y.map((v,i)=>v?-1:i).filter(i=>i>=0);
+  const base=pos.length/y.length;
+  table('Your swipes','',['Seen','Saved','Skipped','Save rate','Artists seen'],[[y.length,pos.length,neg.length,(base*100).toFixed(0)+'%',new Set(art).size]]);
+  const rate=(n,f)=>{const i=S.map((c,i)=>f(c,i)?i:-1).filter(i=>i>=0);return[n,i.length,i.length?(mean(i.map(j=>y[j]))*100).toFixed(0)+'%':'-']};
+  const q=y.length/4;
+  table('Save rate by group','',['Group','Seen','Saved'],[rate('Illustration Rare',c=>c.m[4]==='I'),rate('Special Illustration Rare',c=>c.m[4]==='S'),rate('Promo',c=>c.m[4]==='P'),rate('ex',c=>c.m[6]),rate('Trainer card',c=>c.m[3]==='T'),rate('Under $5',(c,i)=>pr[i]<5),rate('$5-10',(c,i)=>pr[i]>=5&&pr[i]<10),rate('$10-25',(c,i)=>pr[i]>=10&&pr[i]<=25),...T.map(t=>rate(t,c=>c.m[0]===t)),...(()=>{const o=new Map([...seen].map((id,i)=>[id,i])),r=S.map(c=>o.get(c.id)).sort((a,b)=>a-b);return[0,1,2,3].map(k=>rate('Swipes, quarter '+(k+1),c=>{const z=r.indexOf(o.get(c.id));return z>=k*q&&z<(k+1)*q}))})()]);
+  // effect sizes on Illustration Rares and SIRs plus promos, bootstrap by artist
+  const ga={};art.forEach((a,i)=>(ga[a]??=[]).push(i));const G=Object.values(ga);
+  const D=X.map(r=>[...r]);G.forEach(g=>names.forEach((_,j)=>{const m=mean(g.map(i=>X[i][j]));g.forEach(i=>D[i][j]=X[i][j]-m)}));
+  const IR=S.map(c=>c.m[4]==='I');
+  const boot=Array.from({length:400},()=>{const i=G.map(()=>G[rnd()*G.length|0]).flat();return[i.filter(k=>y[k]),i.filter(k=>!y[k])]});
+  const R=names.map((n,j)=>{const d=eff(pos.map(i=>X[i][j]),neg.map(i=>X[i][j])),bs=boot.map(([a,b])=>eff(a.map(i=>X[i][j]),b.map(i=>X[i][j]))).sort((a,b)=>a-b);
+    const w=eff(pos.map(i=>D[i][j]),neg.map(i=>D[i][j])),ir=eff(pos.filter(i=>IR[i]).map(i=>X[i][j]),neg.filter(i=>IR[i]).map(i=>X[i][j]));
+    const inb=pos.filter(i=>binder.has(S[i].id)),nob=pos.filter(i=>!binder.has(S[i].id));return{n,k:kind[j],d,lo:bs[10],hi:bs[389],w,ir,b:inb.length>7?eff(inb.map(i=>X[i][j]),nob.map(i=>X[i][j])):NaN}});
+  const f=v=>Number.isFinite(v)?(v>0?'+':'')+v.toFixed(2):'-';
+  table('What separates saved from skipped','Effect size: positive means you save more of it. Range is a 95% interval, resampling whole artists. "Same artist" compares only within an artist. "IR only" leaves out promos and ex cards. "Binder" compares cards in your binder with your other saves.',['Feature','Kind','Effect','Range','Same artist','IR only','Binder'],R.sort((a,b)=>Math.abs(b.d)-Math.abs(a.d)).map(r=>[r.n,r.k,f(r.d),f(r.lo)+' to '+f(r.hi),f(r.w),f(r.ir),f(r.b)]));
+  say('Testing how well each kind of feature predicts your saves...');await new Promise(r=>setTimeout(r,30));
+  const a3=a=>[a[0].toFixed(3),`${a[1].toFixed(3)} to ${a[2].toFixed(3)}`];
+  const irI=S.map((c,i)=>IR[i]?i:-1).filter(i=>i>=0),sub=(A,I)=>I.map(i=>A[i]);
+  const sets=[['Card facts',M,.03],['Colors',K,.03],...(clip?[['Scene concepts',Q,.03],['Facts + colors + scenes',X,.03],['Full image embedding',E.map(e=>Array.from(e)),.3]]:[['Facts + colors',X,.03]])];
+  const tb=[];for(const[n,A,l] of sets){tb.push([n,...a3(cv5(A,y,art,l)),cv5(sub(A,irI),sub(y,irI),sub(art,irI),l)[0].toFixed(3)]);say('Tested: '+n);await new Promise(r=>setTimeout(r,10))}
+  // artist history alone, random folds
+  const ah=[];for(let r=0;r<3;r++){const o=shuffle(S.map((_,i)=>i)),s=[];o.forEach((i,k)=>s[i]=k%5);const z=S.map((_,i)=>{const g=ga[art[i]].filter(j=>s[j]!==s[i]);return(g.reduce((t,j)=>t+y[j],0)+base*3)/(g.length+3)});ah.push(auc(z,y))}
+  tb.push(['Artist history alone (artists already seen)',mean(ah).toFixed(3),`${Math.min(...ah).toFixed(3)} to ${Math.max(...ah).toFixed(3)}`,'-']);
+  table('How predictable are you?','AUC: 0.5 is a coin flip, 1.0 is perfect. Tested on artists the model had not seen, except the last row.',['Features','AUC','Range over 3 runs','AUC, IR only'],tb);
+  const full=fit(X,y,.03),un=C.filter(c=>!seen.has(c.id)&&!saved.has(c.id)&&F[c.id]&&!c.promo),sc=c=>full.score([...mf(c),...F[c.id].c,...(clip?P.map(p=>dot(F[c.id].e,p)*10):[])]);
+  table('Unseen cards you might like','Ranked by the combined model.',['Card','Artist','Set','Match'],un.map(c=>[sc(c),c]).sort((a,b)=>b[0]-a[0]).slice(0,24).map(([s,c])=>[c.name+' '+c.id,c.artist,c.set,(100/(1+Math.exp(-s))).toFixed(0)+'%']));
+  say('Done');
+}
+</script></body></html>
