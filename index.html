@@ -280,14 +280,12 @@ function undo(){
 function drawSaved(){
   const box=$('saved'),by={};saved.forEach(c=>(by[c.artist]??=[]).push(c));
   const sum=l=>'$'+l.reduce((t,c)=>t+(c.price||0),0).toFixed(2);
-  const none=saved.filter(c=>c.price==null).length;
   const top=document.createElement('p');
-  top.textContent=saved.length?`${saved.length} cards, ${sum(saved)} total`+(none?` (${none} without a price)`:''):'Nothing saved yet. Swipe right on a card to keep it here.';
-  box.replaceChildren(top);
+  const count=()=>{const none=saved.filter(c=>c.price==null).length;top.textContent=saved.length?`${saved.length} cards, ${sum(saved)} total`+(none?` (${none} without a price)`:''):'Nothing saved yet. Swipe right on a card to keep it here.'};
+  let link=()=>{};count();box.replaceChildren(top);
   if(saved.length){
-    const kept=new Set(saved.map(c=>c.id)),skips=[...seen].filter(id=>!kept.has(id));
     const a=document.createElement('a');a.className='move';a.textContent='Link to this list (open it on another device)';
-    a.href=location.pathname+'#list='+saved.map(c=>c.id).join(',')+(pages.length?'&pages='+pages.map(p=>p.join(',')).join(';'):'')+(later.length?'&later='+later.map(p=>p.join(',')).join(';'):'')+(skips.length?'&skip='+skips.join(','):'');box.append(a);
+    link=()=>{const kept=new Set(saved.map(c=>c.id)),skips=[...seen].filter(id=>!kept.has(id));a.href=location.pathname+'#list='+saved.map(c=>c.id).join(',')+(pages.length?'&pages='+pages.map(p=>p.join(',')).join(';'):'')+(later.length?'&later='+later.map(p=>p.join(',')).join(';'):'')+(skips.length?'&skip='+skips.join(','):'')};link();box.append(a);
   }
   Object.entries(by).sort((a,b)=>b[1].length-a[1].length).forEach(([a,l])=>{
     const h=document.createElement('h2');h.textContent=`${a}, ${sum(l)}`;
@@ -297,7 +295,13 @@ function drawSaved(){
       if(c.url){k.href=c.url;k.target='_blank';k.rel='noopener'}
       i.src=c.small;i.alt=c.name;i.loading='lazy';
       k.append(i,`${c.name} ${money(c.price)}`);
-      b.textContent='Remove';b.onclick=()=>{saved=saved.filter(s=>s.id!==c.id);persist();drawSaved();draw()};
+      // Leave a removed card in its place, faded, so the page doesn't reshuffle and a slip can be undone.
+      b.textContent='Remove';b.onclick=()=>{
+        const at=saved.findIndex(s=>s.id===c.id);
+        if(at>=0){d.at=at;saved.splice(at,1)}else saved.splice(d.at??saved.length,0,c);
+        const on=!!byId(c.id);k.style.opacity=on?'':.3;b.textContent=on?'Remove':'Put back';
+        h.textContent=`${a}, ${sum(l.filter(x=>byId(x.id)))}`;count();link();persist();draw();
+      };
       d.append(k,b);g.append(d);
     });
     box.append(h,g);
