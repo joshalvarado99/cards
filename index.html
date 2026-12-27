@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Card Art Swiper</title>
+<style>
+:root{--bg:#14171c;--panel:#20252d;--line:#363d48;--text:#f1f3f5;--dim:#a9b2bf;--accent:#f0c674}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font:16px/1.4 system-ui,sans-serif}
+body{display:flex;flex-direction:column;height:100dvh;max-width:560px;margin:auto;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
+button,select{font:inherit;color:inherit;background:var(--panel);border:1px solid var(--line);border-radius:10px;min-height:44px;padding:0 14px}
+button:focus-visible,select:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+button:disabled{opacity:.4}
+header{display:flex;gap:8px;padding:10px 14px}
+header button{flex:1}
+header button[aria-pressed=true]{background:var(--accent);color:#1a1710;border-color:var(--accent);font-weight:600}
+.filters{display:flex;gap:8px;padding:0 14px 8px}
+.filters select{flex:1;min-width:0}
+main{flex:1;min-height:0;display:flex;flex-direction:column}
+#swipe{flex:1;min-height:0;display:flex;flex-direction:column;padding:0 14px 12px}
+.artist{display:flex;align-items:center;gap:10px;padding:4px 0 8px}
+.artist div{flex:1;min-width:0}
+.artist b{display:block;font-size:19px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+small,.dim{color:var(--dim);font-size:14px}
+#stage{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;touch-action:pan-y;user-select:none;-webkit-user-select:none;overflow:hidden}
+#stage img{max-width:100%;max-height:100%;border-radius:14px;-webkit-user-drag:none;-webkit-touch-callout:none}
+#stage p{text-align:center;padding:20px}
+.info{display:flex;justify-content:space-between;gap:12px;padding:10px 0}
+.info b{display:block}
+.price{font-size:22px;font-weight:700;white-space:nowrap}
+.acts{display:grid;grid-template-columns:1fr auto 1fr;gap:8px}
+#save{background:var(--accent);color:#1a1710;border-color:var(--accent);font-weight:600}
+#saved{overflow:auto;padding:0 14px 20px}
+h2{font-size:18px;margin:22px 0 8px}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+.grid img{width:100%;border-radius:7px;display:block}
+.grid a{color:inherit;font-size:13px;text-decoration:none}
+.grid button{width:100%;font-size:13px;margin-top:4px;padding:0}
+</style>
+</head>
+<body>
+<header>
+  <button id="tabSwipe" aria-pressed="true">Swipe</button>
+  <button id="tabSaved" aria-pressed="false">Saved</button>
+</header>
+<main>
+<section id="swipe">
+  <div class="filters">
+    <select id="max" aria-label="Maximum price">
+      <option value="10">Under $10</option><option value="25" selected>Under $25</option>
+      <option value="50">Under $50</option><option value="100">Under $100</option><option value="1e9">Any price</option>
+    </select>
+    <select id="pick" aria-label="Artist"></select>
+  </div>
+  <div class="artist"><div><b id="aName"></b><small id="aPos"></small></div><button id="next">Next artist</button></div>
+  <div id="stage" aria-live="polite"></div>
+  <div class="info"><div><b id="cName"></b><small id="cSet"></small></div><div class="price" id="cPrice"></div></div>
+  <div class="acts"><button id="skip">Skip</button><button id="undo">Undo</button><button id="save">Save</button></div>
+</section>
+<section id="saved" hidden></section>
+</main>
+<script>
+const API='https://api.pokemontcg.io/v2/cards';
+const FIELDS='id,name,number,artist,rarity,set,images,tcgplayer';
+// Artists of the cards you liked first. Edit this list to change who comes up first.
+const FIRST=['akagi','Bun Toujo','Mitsuhiro Arita'];
+const $=id=>document.getElementById(id);
+const load=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch{return d}};
+const store=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch{}};
+let saved=load('cas.saved',[]),seen=new Set(load('cas.seen',[]));
+let pool=new Map(),artists=[],artist='',deck=[],pos=0,busy=false;
+
+const money=p=>p==null?'No price':'$'+p.toFixed(2);
+function price(c){
+  const v=Object.values(c.tcgplayer?.prices||{}).map(x=>x.market??x.mid).filter(x=>x!=null);
+  return v.length?Math.min(...v):null;
+}
+const slim=c=>({id:c.id,name:c.name,number:c.number,artist:c.artist||'Unknown artist',set:c.set?.name||'',
+  small:c.images?.small,large:c.images?.large||c.images?.small,price:price(c),date:c.tcgplayer?.updatedAt||'',url:c.tcgplayer?.url||''});
+async function query(q){
+  let out=[],page=1,total=1;
+  while(out.length<total){
+    let r,err;
+    for(let t=0;t<3;t++){
+      if(t)await new Promise(k=>setTimeout(k,1500*t));
+      try{r=await fetch(API+'?'+new URLSearchParams({q,select:FIELDS,pageSize:100,page}));err=null;if(r.ok||r.status<500)break}
+      catch(e){err=e;r=null}
+    }
+    if(err)throw Error('This page could not reach the card database. App previews block it, so open the page from a web link in Safari or Chrome');
+    if(!r.ok)throw Error('The card database is having trouble (error '+r.status+')');
+    const j=await r.json(); total=j.totalCount||0;
+    if(!j.data?.length)break;
+    out.push(...j.data); page++;
+  }
+  return out;
+}
+const add=cs=>cs.forEach(c=>{const s=slim(c);if(s.small)pool.set(s.id,s)});
+const fits=c=>c.price==null||c.price<=+$('max').value;
+const cardsBy=a=>[...pool.values()].filter(c=>c.artist===a&&fits(c));
+
+function rank(){
+  const n={},liked={};
+  for(const c of pool.values())if(fits(c)&&!seen.has(c.id))n[c.artist]=(n[c.artist]||0)+1;
+  saved.forEach(c=>liked[c.artist]=(liked[c.artist]||0)+1);
+  const f=a=>{const i=FIRST.findIndex(x=>x.toLowerCase()===a.toLowerCase());return i<0?99:i};
+  // Your starting artists, then artists you have saved most, then whoever has the most cards.
+  artists=Object.keys(n).sort((a,b)=>f(a)-f(b)||(liked[b]||0)-(liked[a]||0)||n[b]-n[a]||a.localeCompare(b));
+  $('pick').replaceChildren(new Option('Choose an artist',''),
+    ...[...artists].sort((a,b)=>a.localeCompare(b)).map(a=>new Option(`${a} (${n[a]})`,a)));
+}
+function open(a){
+  artist=a||''; pos=0;
+  deck=cardsBy(artist).filter(c=>!seen.has(c.id)).sort((x,y)=>(x.price??1e9)-(y.price??1e9));
+  $('pick').value=artist; draw();
+}
+function nextArtist(){
+  const old=artist,i=artists.indexOf(old);
+  const order=[...artists.slice(i+1),...artists.slice(0,Math.max(i,0))];
+  const a=order.find(x=>x!==old&&cardsBy(x).some(c=>!seen.has(c.id)));
+  open(a);
+}
+function msg(t,label,fn){
+  const p=document.createElement('p');p.textContent=t;
+  if(label){const b=document.createElement('button');b.textContent=label;b.onclick=fn;p.append(document.createElement('br'),document.createElement('br'),b)}
+  $('stage').replaceChildren(p);
+}
+function draw(){
+  const c=deck[pos];
+  $('aName').textContent=artist;
+  $('aPos').textContent=c?`Card ${pos+1} of ${deck.length}`:'';
+  $('cName').textContent=c?.name||'';
+  $('cSet').textContent=c?`${c.set} #${c.number}`+(c.date?`, price from ${c.date}`:''):'';
+  $('cPrice').textContent=c?money(c.price):'';
+  $('skip').disabled=$('save').disabled=!c; $('undo').disabled=!pos;
+  $('tabSaved').textContent=`Saved (${saved.length})`;
+  if(!c){
+    if(artist)msg(`That's everything by ${artist} at this price.`,'Next artist',nextArtist);
+    else msg('No cards left at this price.','Show skipped cards again',()=>{seen.clear();store('cas.seen',[]);rank();open(artists[0])});
+    return;
+  }
+  const im=new Image();im.alt=`${c.name}, illustrated by ${c.artist}`;im.draggable=false;
+  im.onerror=()=>{if(im.src!==c.small)im.src=c.small};
+  im.src=c.large;$('stage').replaceChildren(im);
+  if(deck[pos+1])new Image().src=deck[pos+1].large;
+}
+function act(keep){
+  const c=deck[pos];if(!c||busy)return;busy=true;
+  const im=$('stage').firstChild;
+  im.style.transition='transform .18s,opacity .18s';
+  im.style.transform=`translateX(${keep?120:-120}%) rotate(${keep?10:-10}deg)`;im.style.opacity=0;
+  setTimeout(()=>{
+    if(keep&&!saved.some(s=>s.id===c.id))saved.push(c);
+    seen.add(c.id);persist();pos++;busy=false;draw();
+  },180);
+}
+const persist=()=>{store('cas.saved',saved);store('cas.seen',[...seen])};
+function undo(){
+  if(!pos||busy)return;pos--;const c=deck[pos];
+  seen.delete(c.id);saved=saved.filter(s=>s.id!==c.id);persist();draw();
+}
+function drawSaved(){
+  const box=$('saved'),by={};saved.forEach(c=>(by[c.artist]??=[]).push(c));
+  const sum=l=>'$'+l.reduce((t,c)=>t+(c.price||0),0).toFixed(2);
+  const none=saved.filter(c=>c.price==null).length;
+  const top=document.createElement('p');
+  top.textContent=saved.length?`${saved.length} cards, ${sum(saved)} total`+(none?` (${none} without a price)`:''):'Nothing saved yet. Swipe right on a card to keep it here.';
+  box.replaceChildren(top);
+  Object.entries(by).sort((a,b)=>b[1].length-a[1].length).forEach(([a,l])=>{
+    const h=document.createElement('h2');h.textContent=`${a}, ${sum(l)}`;
+    const g=document.createElement('div');g.className='grid';
+    l.forEach(c=>{
+      const d=document.createElement('div'),k=document.createElement(c.url?'a':'div'),i=new Image(),b=document.createElement('button');
+      if(c.url){k.href=c.url;k.target='_blank';k.rel='noopener'}
+      i.src=c.small;i.alt=c.name;i.loading='lazy';
+      k.append(i,`${c.name} ${money(c.price)}`);
+      b.textContent='Remove';b.onclick=()=>{saved=saved.filter(s=>s.id!==c.id);persist();drawSaved();draw()};
+      d.append(k,b);g.append(d);
+    });
+    box.append(h,g);
+  });
+}
+function tab(s){
+  $('swipe').hidden=s;$('saved').hidden=!s;
+  $('tabSwipe').setAttribute('aria-pressed',!s);$('tabSaved').setAttribute('aria-pressed',s);
+  if(s)drawSaved();
+}
+let x0=null,dx=0;
+const st=$('stage');
+st.onpointerdown=e=>{if(e.target.tagName==='IMG'&&!busy){x0=e.clientX;dx=0;st.setPointerCapture(e.pointerId)}};
+st.onpointermove=e=>{if(x0==null)return;dx=e.clientX-x0;const i=st.firstChild;i.style.transition='';i.style.transform=`translateX(${dx}px) rotate(${dx/25}deg)`};
+st.onpointerup=st.onpointercancel=e=>{
+  if(x0==null)return;x0=null;
+  if(e.type==='pointerup'&&Math.abs(dx)>80)act(dx>0);
+  else{const i=st.firstChild;i.style.transition='transform .15s';i.style.transform=''}
+};
+$('skip').onclick=()=>act(false);$('save').onclick=()=>act(true);$('undo').onclick=undo;
+$('next').onclick=nextArtist;
+$('pick').onchange=e=>e.target.value&&open(e.target.value);
+$('max').onchange=()=>{rank();open(artists.includes(artist)?artist:artists[0])};
+$('tabSwipe').onclick=()=>tab(false);$('tabSaved').onclick=()=>tab(true);
+addEventListener('keydown',e=>{if($('swipe').hidden||e.target.tagName==='SELECT')return;
+  if(e.key==='ArrowRight')act(true);if(e.key==='ArrowLeft')act(false)});
+
+async function start(){
+  $('next').disabled=true;draw();msg('Loading card art. The first load can take a little while.');
+  try{
+    add(await query('(rarity:"Illustration Rare" OR rarity:"Special Illustration Rare")'));
+    // Also bring in Scarlet & Violet promos, which is where the Mewtwo and Kingdra live.
+    try{add(await query('set.id:svp'))}catch{}
+    $('next').disabled=false;rank();open(artists[0]);
+  }catch(e){msg(`Couldn't load the cards. ${e.message}.`,'Try again',start)}
+}
+start();
+</script>
+</body>
+</html>
