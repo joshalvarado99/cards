@@ -14,7 +14,7 @@ button,select{font:inherit;color:inherit;background:var(--panel);border:1px soli
 button:focus-visible,select:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 button:disabled{opacity:.4}
 header{display:flex;gap:8px;padding:10px 14px}
-header button{flex:1;padding:0 6px}
+header button{flex:1 1 auto;padding:0 6px;white-space:nowrap}
 header button[aria-pressed=true]{background:var(--accent);color:#1a1710;border-color:var(--accent);font-weight:600}
 .filters{display:flex;gap:8px;padding:0 14px 8px}
 .filters select{flex:1;min-width:0}
@@ -34,7 +34,7 @@ small,.dim{color:var(--dim);font-size:14px}
 /* Wait a moment before dimming, so quick loads don't flicker. */
 .acts button:disabled{transition:opacity .1s .25s}
 #save{background:var(--accent);color:#1a1710;border-color:var(--accent);font-weight:600}
-#saved,#binder{overflow:auto;padding:0 14px 20px}
+#saved,#binder,#gallery{overflow:auto;padding:0 14px 20px}
 #binder>select{width:100%}
 .page{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:12px;margin-top:16px}
 .top{display:flex;align-items:center;gap:6px;margin-bottom:10px}
@@ -67,8 +67,21 @@ body.wide{max-width:1100px}
 .tray{margin-top:10px}.tray p{margin:0 0 8px;font-size:14px}
 .tray .row{display:flex;gap:8px}.tray .row button{flex:1;background:var(--bg);font-size:14px;padding:0 6px}
 .strip{display:flex;gap:8px;overflow-x:auto;padding:10px 0 4px}
-.strip button{flex:none;width:92px;padding:0;border:0;background:none;font-size:12px;line-height:1.3}
-.strip img{width:92px;height:128px;border-radius:5px;display:block;background:var(--bg)}
+.strip button{flex:none;width:140px;padding:0;border:0;background:none;font-size:12px;line-height:1.3}
+.strip img{width:140px;height:196px;border-radius:5px;display:block;background:var(--bg)}
+input{font:inherit;color:inherit;background:var(--panel);border:1px solid var(--line);border-radius:10px;min-height:44px;padding:0 14px;width:100%}
+input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+#gallery>input{margin-top:4px}.tray .row{flex-wrap:wrap}
+.picks{display:flex;flex-wrap:wrap;gap:8px}
+.slotbar{position:sticky;top:0;z-index:2;display:flex;align-items:center;justify-content:space-between;gap:10px;background:var(--bg);padding:10px 0}
+.tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(30%,150px),1fr));gap:16px 10px}
+.tiles.big{grid-template-columns:repeat(auto-fill,minmax(min(46%,230px),1fr));margin-bottom:20px}#gallery .filters{padding:0 0 4px}
+.tile{display:flex;flex-direction:column;min-width:0;font-size:14px;line-height:1.3}
+.tile>button:first-child{padding:0;border:0;aspect-ratio:63/88;overflow:hidden;border-radius:7px;margin-bottom:6px}
+.tile img{width:100%;height:100%;object-fit:cover;display:block}.tile small{font-size:12px}.tile b{margin:2px 0 6px}
+.tile>button:last-child{margin-top:auto;padding:0 4px;font-size:14px}.tile .gold{background:var(--accent);color:#1a1710;border-color:var(--accent);font-weight:600}
+.zoom{background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:14px;padding:12px;max-width:min(94vw,480px);text-align:center}
+.zoom::backdrop{background:#000b}.zoom img{max-width:100%;max-height:66dvh;border-radius:12px}.zoom p{margin:8px 0 0}.zoom button{display:block;width:100%}
 .move{color:var(--accent);display:inline-block;padding:10px 0}
 h2{font-size:18px;margin:22px 0 8px}
 .grid{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
@@ -82,6 +95,7 @@ h2{font-size:18px;margin:22px 0 8px}
   <button id="tabSwipe" aria-pressed="true">Swipe</button>
   <button id="tabSaved" aria-pressed="false">Saved</button>
   <button id="tabBinder" aria-pressed="false">Binder</button>
+  <button id="tabArt" aria-pressed="false">Artists</button>
 </header>
 <main>
 <section id="swipe">
@@ -99,6 +113,7 @@ h2{font-size:18px;margin:22px 0 8px}
 </section>
 <section id="saved" hidden></section>
 <section id="binder" hidden></section>
+<section id="gallery" hidden></section>
 </main>
 <script>
 const API='https://api.tcgdex.net/v2/en/cards/';
@@ -112,7 +127,7 @@ let saved=load('cas.saved',[]),seen=new Set(load('cas.seen',[]));
 let pages=load('cas.pages',[]),later=load('cas.later',[]);
 // Curated lists to swipe: {name:{ids,yes,no}}. Kept apart from normal swipes.
 let lists=load('cas.lists',{}),list='';
-let pool=new Map(),artists=[],artist='',deck=[],pos=0,busy=false;
+let extra=new Map(),pool=new Map(),artists=[],artist='',deck=[],pos=0,busy=false;
 
 // Cards with no picture at the image source (checked Dec 27, 2026). They stay out of Swipe until one turns up.
 const NOART='mep-055,mep-056,mep-057,mep-058,mep-059,mep-060,mep-061,mep-062,mep-063,mep-111,mep-112,mep-113,mep-114,mep-115,mep-116,mep-117,mep-Museum,svp-190'.split(',');
@@ -145,15 +160,18 @@ const card=([id,name,number,artist,set,promo])=>{
 let prices=load('cas.prices',{});
 if(prices.day!==today)prices={day:today,p:{}};
 function setPrice(c,[p,pid]){c.price=p;if(pid)c.url='https://www.tcgplayer.com/product/'+pid}
+// Cheapest version's market price, and its TCGplayer product number.
+function market(d){
+  const l=Object.values(d.pricing?.tcgplayer||{}).filter(x=>x&&typeof x==='object').map(x=>({p:x.marketPrice??x.midPrice,id:x.productId}));
+  const v=l.filter(x=>x.p!=null).sort((a,b)=>a.p-b.p)[0]||l[0];return[v?.p??null,v?.id??null];
+}
 async function getPrice(c){
   if(prices.p[c.id])return setPrice(c,prices.p[c.id]);
   const stop=new AbortController(),t=setTimeout(()=>stop.abort(),8000);
   try{
     const r=await fetch(API+encodeURIComponent(c.id),{signal:stop.signal});
     if(!r.ok)return;
-    const tp=(await r.json()).pricing?.tcgplayer||{};
-    const v=Object.values(tp).filter(x=>x&&typeof x==='object').map(x=>({p:x.marketPrice??x.midPrice,id:x.productId})).filter(x=>x.p!=null).sort((a,b)=>a.p-b.p)[0];
-    prices.p[c.id]=[v?.p??null,v?.id??null];setPrice(c,prices.p[c.id]);
+    prices.p[c.id]=market(await r.json());setPrice(c,prices.p[c.id]);
   }catch{}finally{clearTimeout(t)}
 }
 async function priceArtist(a){
@@ -296,11 +314,16 @@ function importDeck(){
 function importList(){
   const m=location.hash.match(/^#(list=.+)$/);if(!m||load('cas.imported','')===m[1])return false;
   const parts=new URLSearchParams(m[1].replace(/\+/g,'%2B'));
+  // replace=1 makes this browser match the link, instead of adding to what's here. The old state is kept in cas.before.
+  if(parts.get('replace')&&(saved.length||pages.length)){
+    if(!confirm(`Replace the ${saved.length} saved cards and ${pages.length} binder pages in this browser with the ones in this link?`))return false;
+    store('cas.before',{saved,pages,later,seen:[...seen]});saved=[];pages=[];later=[];seen.clear();
+  }
   const had=new Set(saved.map(c=>c.id));
   (parts.get('list')||'').split(',').forEach(id=>{
-    const c=pool.get(id);if(!c)return;
+    const c=known(id);if(!c)return;
     if(!saved.some(s=>s.id===id))saved.push(c);
-    seen.add(id);
+    if(pool.has(id))seen.add(id);
   });
   (parts.get('skip')||'').split(',').forEach(id=>{if(pool.has(id))seen.add(id)});
   // Bring over binder pages too, leaving out any card already in a page here.
@@ -349,6 +372,8 @@ function tray(i,j){
   const row=el('div','row');
   if(same.length&&same.length<all.length)row.append(btn(every?`Only ${a}`:'Show all artists',()=>{every=!every;drawBinder()}));
   if(full)row.append(btn('Take out',()=>{p[j]='';sel=null;change()}));
+  const real=p.map(byId).some(c=>c?.artist===a);
+  row.append(btn('Browse saved',()=>openSaved([i,j])));if(real)row.append(btn(`All art by ${a}`,()=>openArtist(a,[i,j])));
   row.append(btn('Done',()=>{sel=null;drawBinder()}));d.append(row);
   const s=el('div','strip');
   cheapFirst(list,a).forEach(c=>{
@@ -455,10 +480,139 @@ function pageTools(p,i,g){
   d.append(el('small','',`Page ${i+1}, $${cost(p).toFixed(2)}`),who,acts);
   return d;
 }
+// Artists tab: everything an artist has drawn, from any era, straight from TCGdex.
+// Cards that aren't in cards.json live in extra once they are saved.
+const TCG='https://api.tcgdex.net/v2/en/';
+const known=id=>pool.get(id)||extra.get(id);
+const infos=new Map();
+function info(id){
+  if(!infos.has(id))infos.set(id,fetch(API+encodeURIComponent(id)).then(r=>{if(r.status===404)return null;if(!r.ok)throw 0;return r.json()}).catch(e=>{infos.delete(id);throw e}));
+  return infos.get(id);
+}
+let saveSoon;
+const keepPrices=()=>{clearTimeout(saveSoon);saveSoon=setTimeout(()=>store('cas.prices',prices),800)};
+// Turn a full TCGdex record into a card like the ones in the pool.
+function fromInfo(d){
+  const m=market(d),x=!d.image&&m[1]?`https://tcgplayer-cdn.tcgplayer.com/product/${m[1]}_in_`:'';
+  const c={id:d.id,name:d.name,number:d.localId,artist:d.illustrator||'Unknown artist',set:d.set?.name||'',promo:false,rarity:d.rarity||'',
+    small:x?x+'400x400.jpg':d.image?d.image+'/low.webp':'',large:x?x+'1000x1000.jpg':d.image?d.image+'/high.webp':'',price:undefined,
+    url:'https://www.tcgplayer.com/search/pokemon/product?q='+encodeURIComponent(`${d.name} ${d.localId}`)};
+  prices.p[d.id]=m;setPrice(c,m);keepPrices();return c;
+}
+// A transfer link can hold cards from the Artists tab. Look those up before bringing the list in.
+async function fetchExtra(){
+  saved.forEach(c=>{if(!pool.has(c.id))extra.set(c.id,c)});
+  const m=location.hash.match(/^#(list=.+)$/);if(!m||load('cas.imported','')===m[1])return;
+  const ids=(new URLSearchParams(m[1].replace(/\+/g,'%2B')).get('list')||'').split(',').filter(id=>id&&!known(id));
+  await Promise.all(ids.map(async id=>{const d=await info(id);if(d)extra.set(id,fromInfo(d))}));
+}
+let names=null,setAge=null,gArtist='',gSlot=null,gTurn=0;
+async function artistNames(){
+  if(!names){
+    const mine=[...pool.values()].map(c=>c.artist);
+    try{const r=await fetch(TCG+'illustrators');if(!r.ok)throw 0;names=[...new Set([...await r.json(),...mine])].sort((a,b)=>a.localeCompare(b))}
+    catch{return[...new Set(mine)].sort((a,b)=>a.localeCompare(b))}
+  }
+  return names;
+}
+// slot is [page, pocket] when you came from the binder to fill a pocket.
+function openArtist(a,slot){gArtist=a||'';tab('gallery');gSlot=slot||null;drawGallery()}
+async function drawGallery(){
+  const me=++gTurn,box=$('gallery');box.replaceChildren();box.scrollTop=0;
+  const find=el('input'),dl=el('datalist'),out=el('div');find.type='search';find.placeholder="Type an artist's name";find.setAttribute('aria-label','Artist');find.setAttribute('list','names');find.value=gArtist;dl.id='names';
+  find.onfocus=()=>find.select();
+  find.onchange=async()=>{
+    const q=find.value.trim().toLowerCase();if(!q)return;
+    const all=await artistNames(),hit=all.find(n=>n.toLowerCase()===q);
+    if(hit){gArtist=hit;return drawGallery()}
+    ++gTurn;const some=all.filter(n=>n.toLowerCase().includes(q)).slice(0,12);
+    out.replaceChildren(el('p','',some.length?'Which one?':`No artist matches "${find.value.trim()}".`));
+    const r=el('div','picks');some.forEach(n=>r.append(btn(n,()=>{gArtist=n;drawGallery()})));out.append(r);
+  };
+  box.append(find,dl);
+  if(gSlot)box.append(Object.assign(el('div','slotbar'),{}));
+  if(gSlot)box.querySelector('.slotbar').append(el('span','',`Filling a pocket on page ${gSlot[0]+1}`),btn('Cancel',()=>{spot=spotOf(gSlot[0]);tab('binder')}));
+  box.append(out);
+  artistNames().then(l=>dl.replaceChildren(...l.map(n=>new Option(n,n))));
+  if(!gArtist){out.append(el('p','','Pick an artist to see everything they have drawn for the card game.'));return}
+  out.append(el('p','','Loading cards...'));
+  let list;
+  try{
+    const get=async u=>{const r=await fetch(TCG+u);if(!r.ok)throw 0;return r.json()};
+    [list,setAge]=await Promise.all([get('cards?illustrator=eq:'+encodeURIComponent(gArtist)),setAge||get('sets').then(l=>new Map(l.map((s,i)=>[s.id,{i,name:s.name}])))]);
+  }catch{if(me===gTurn)out.replaceChildren(el('p','',"Couldn't load this artist. Check your connection."),btn('Try again',drawGallery));return}
+  if(me!==gTurn)return;
+  // Capital-letter sets are Pokémon TCG Pocket, which has no paper cards.
+  const setOf=id=>id.slice(0,id.lastIndexOf('-')),age=c=>setAge.get(setOf(c.id))?.i??-1;
+  list=list.filter(c=>!/^[A-Z]/.test(c.id)).sort((a,b)=>age(b)-age(a)||a.id.localeCompare(b.id,undefined,{numeric:true}));
+  const top=el('p'),none=el('p','dim');let hidden=0;
+  const count=()=>{const s=list.filter(c=>byId(c.id)).length;top.textContent=`${list.length} ${list.length===1?'card':'cards'} by ${gArtist}, ${s} saved`;
+    none.textContent=hidden?`${hidden} ${hidden===1?'card has':'cards have'} no picture and ${hidden===1?'is':'are'} left out.`:''};
+  out.replaceChildren(top,none);count();
+  const look=new IntersectionObserver(es=>es.forEach(e=>{if(e.isIntersecting){look.unobserve(e.target);e.target.fill()}}),{root:box,rootMargin:'400px'});
+  const tile=s=>{
+    const d=el('div','tile'),pic=btn('',()=>c&&zoom(c),`See ${s.name} larger`),im=new Image(),line=el('small','',setAge.get(setOf(s.id))?.name||''),cost=el('b','','...'),go=btn('Save',null);
+    let c=pool.get(s.id);if(c?.blank)c=null;
+    const drop=()=>{if(d.isConnected){d.remove();hidden++;count()}};
+    im.alt='';im.loading='lazy';im.onerror=()=>{if(navigator.onLine)drop()};pic.append(im);
+    const need=async()=>{if(!c||(c.rarity===undefined&&!pool.has(s.id))){const x=await info(s.id);if(!x)throw 0;c=fromInfo(x)}return c};
+    const state=()=>{
+      const inB=pages.flat().includes(s.id),inL=later.flat().includes(s.id),own=byId(s.id);
+      go.textContent=inB?'In binder':inL?'In Later':gSlot?'Use in pocket':own?'Remove':'Save';go.disabled=inB||inL;go.className=own?'':'gold';
+    };
+    go.onclick=async()=>{
+      try{await need()}catch{cost.textContent="Didn't load, tap again";return}
+      if(gSlot){
+        const[i,j]=gSlot;if(!byId(c.id))saved.push(c);if(pages[i])pages[i][j]=c.id;
+        persist();$('tabSaved').textContent=`Saved (${saved.length})`;spot=spotOf(i);return tab('binder');
+      }
+      if(byId(c.id))saved=saved.filter(x=>x.id!==c.id);else{saved.push(c);if(!pool.has(c.id))extra.set(c.id,c)}
+      persist();$('tabSaved').textContent=`Saved (${saved.length})`;state();count();
+    };
+    d.fill=async()=>{
+      try{if(c)await getPrice(c);else await need();keepPrices()}catch{cost.textContent='No price';return}
+      if(!c.small)return drop();
+      if(im.getAttribute('src')!==c.small)im.src=c.small;
+      cost.textContent=money(c.price);line.textContent=c.set+(c.rarity&&c.rarity!=='None'?', '+c.rarity:'');
+    };
+    if(c)im.src=c.small;else if(s.image)im.src=s.image+'/low.webp';
+    state();d.append(pic,el('span','',s.name),line,cost,go);look.observe(d);return d;
+  };
+  for(const[title,l]of[['Full art and promos',list.filter(c=>pool.has(c.id))],['Other cards, newest first',list.filter(c=>!pool.has(c.id))]])
+    if(l.length){const g=el('div','tiles');out.append(el('h2','',title),g);l.forEach(s=>g.append(tile(s)))}
+}
+// Big scroll of saved cards that aren't in a page yet, to fill one pocket.
+let bArtist='',bSort='artist';
+function openSaved(slot){
+  const now=pageArtist(pages[slot[0]]);bArtist='';tab('gallery');gSlot=slot;++gTurn;
+  $('tabArt').setAttribute('aria-pressed',false);$('tabBinder').setAttribute('aria-pressed',true);
+  const box=$('gallery'),[i,j]=slot,bar=el('div','slotbar'),row=el('div','filters'),who=el('select'),sort=el('select'),n=el('p'),g=el('div','tiles big');
+  bar.append(el('span','',`Pick a card for page ${i+1}`),btn('Cancel',()=>{spot=spotOf(i);tab('binder')}));
+  who.setAttribute('aria-label','Artist');sort.setAttribute('aria-label','Order');
+  who.append(new Option('All artists',''),...groups().sort((a,b)=>a[0].localeCompare(b[0])).map(([a,l])=>new Option(`${a} (${l.length})`,a)));
+  sort.append(new Option('By artist','artist'),new Option('Cheapest first','low'),new Option('Priciest first','high'));sort.value=bSort;
+  const fill=()=>{
+    const p=c=>c.price??(bSort==='high'?-1:1e9);
+    const l=(bSort==='artist'?cheapFirst(spare(),now):spare().sort((a,b)=>bSort==='low'?p(a)-p(b):p(b)-p(a))).filter(c=>!bArtist||c.artist===bArtist);
+    n.textContent=`${l.length} saved ${l.length===1?'card':'cards'} not in your binder yet`;
+    g.replaceChildren(...l.map(c=>{
+      const d=el('div','tile'),pic=btn('',()=>zoom(c),`See ${c.name} larger`),im=new Image(),go=btn('Use in pocket',()=>{pages[i][j]=c.id;persist();spot=spotOf(i);tab('binder')},`Use ${c.name}`);
+      im.alt='';im.loading='lazy';im.onerror=()=>{if(im.src!==c.small)im.src=c.small};im.src=c.large;pic.append(im);go.className='gold';
+      d.append(pic,el('span','',c.name),el('small','',c.artist),el('b','',money(c.price)),go);return d;
+    }));
+  };
+  who.onchange=()=>{bArtist=who.value;fill();box.scrollTop=0};sort.onchange=()=>{bSort=sort.value;fill();box.scrollTop=0};
+  row.append(who,sort);box.replaceChildren(bar,row,n,g,btn('Look through all artists instead',()=>openArtist('',slot)));fill();box.scrollTop=0;
+}
+function zoom(c){
+  const d=el('dialog','zoom'),im=new Image(),a=el('a','move','See it on TCGplayer');im.src=c.large;im.alt=c.name;a.href=c.url;a.target='_blank';a.rel='noopener';
+  d.append(im,el('p','',`${c.name}, ${c.set} #${c.number}, ${money(c.price)}`),a,btn('Close',()=>d.close()));
+  d.onclick=e=>{if(e.target===d||e.target===im)d.close()};d.onclose=()=>d.remove();document.body.append(d);d.showModal();
+}
 function tab(s){
   const v=s===true?'saved':s||'swipe';
-  for(const [id,t] of [['swipe','tabSwipe'],['saved','tabSaved'],['binder','tabBinder']]){$(id).hidden=id!==v;$(t).setAttribute('aria-pressed',id===v)}
-  document.body.classList.toggle('wide',v==='binder');
+  for(const [id,t] of [['swipe','tabSwipe'],['saved','tabSaved'],['binder','tabBinder'],['gallery','tabArt']]){$(id).hidden=id!==v;$(t).setAttribute('aria-pressed',id===v)}
+  document.body.classList.toggle('wide',v==='binder'||v==='gallery');gSlot=null;
   if(v==='saved')drawSaved();if(v==='binder'){sel=null;drawBinder()}
 }
 let x0=null,dx=0;
@@ -475,7 +629,8 @@ $('next').onclick=nextArtist;
 $('pick').onchange=e=>{const v=e.target.value;if(v)v.startsWith('list:')?openList(v.slice(5)):open(v)};
 $('max').onchange=()=>{rank();if(!list)open(artists.includes(artist)?artist:artists[0]);else $('pick').value='list:'+list};
 $('tabSwipe').onclick=()=>tab(false);$('tabSaved').onclick=()=>tab(true);$('tabBinder').onclick=()=>tab('binder');
-addEventListener('keydown',e=>{if(e.target.tagName==='SELECT')return;
+$('tabArt').onclick=()=>openArtist(gArtist||(list?deck[pos]?.artist:artist));
+addEventListener('keydown',e=>{if(/SELECT|INPUT/.test(e.target.tagName))return;
   if(!$('binder').hidden){if(e.key==='ArrowRight')flip(1);if(e.key==='ArrowLeft')flip(-1)}
   if($('swipe').hidden)return;
   if(e.key==='ArrowRight')act(true);if(e.key==='ArrowLeft')act(false)});
@@ -486,7 +641,7 @@ async function start(){
     const r=await fetch('cards.json');if(!r.ok)throw 0;
     (await r.json()).map(card).forEach(c=>{if(prices.p[c.id])setPrice(c,prices.p[c.id]);pool.set(c.id,c)});
     saved=saved.map(c=>pool.has(c.id)?{...pool.get(c.id),price:c.price,url:c.url||pool.get(c.id).url}:c);
-    const got=importList(),dk=importDeck();hideBlank();$('next').disabled=false;rank();dk?openList(dk):open(artists[0]);
+    await fetchExtra();const got=importList(),dk=importDeck();hideBlank();$('next').disabled=false;rank();dk?openList(dk):open(artists[0]);
     if(got)tab(got);
     refreshSaved();checkBlank();
   }catch{msg("Couldn't load the card list. Check your connection and try again.",'Try again',start)}
