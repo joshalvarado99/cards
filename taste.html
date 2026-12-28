@@ -113,6 +113,12 @@ else if(H.get('find')){
   const[p,n]=H.get('find').split('|');const T=await text([p,n||'a pokemon card']);const only=H.get('from'),cap=+H.get('max')||1e9;
   const l=C.filter(c=>F[c.id]?.e&&!binder.has(c.id)&&(only!=='saved'||saved.has(c.id))&&(only!=='new'||!saved.has(c.id))&&!(c.promo&&H.get('promo')==='no')).map(c=>[dot(F[c.id].e,T[0])-dot(F[c.id].e,T[1])*(n?1:.5),c]).sort((a,b)=>b[0]-a[0]).slice(0,+H.get('n')||40);
   say(`Closest to: ${p}`);sheet(l.map(([s,c])=>[c,(saved.has(c.id)?'saved ':seen.has(c.id)?'skipped ':'unseen ')+(price[c.id]?.[0]!=null?'$'+price[c.id][0]:'')]));
+}
+else if(H.get('like')){
+  // Every card, ranked by how close its art is to the given cards. max= leaves out cards over that price.
+  const ids=H.get('like').split(',').filter(i=>F[i]?.e),cap=+H.get('max')||1e9,all=C.filter(c=>F[c.id]?.e),mid=Array.from(all[0]?F[all[0].id].e:[],(_,j)=>mean(all.map(c=>F[c.id].e[j]))),off=id=>unit(Array.from(F[id].e,(v,j)=>v-mid[j]));
+  const L=ids.map(off),l=all.filter(c=>!ids.includes(c.id)&&!(c.promo&&H.get('promo')==='no')&&!(price[c.id]?.[0]>cap)).map(c=>[mean(L.map(v=>dot(v,off(c.id)))),c]).sort((a,b)=>b[0]-a[0]).slice(0,+H.get('n')||40);
+  say('Closest art, best match first');sheet(l.map(([s,c])=>[c,(binder.has(c.id)?'in binder ':saved.has(c.id)?'saved ':seen.has(c.id)?'skipped ':'unseen ')+(price[c.id]?.[0]!=null?'$'+price[c.id][0]:'no price')]));
 }else await report().catch(e=>{say('Something went wrong: '+e.message)});
 async function report(){
   // Cards Claude added at your request were never swiped, so they are left out.
