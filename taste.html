@@ -144,6 +144,15 @@ else if(H.get('grade')){
   }
   say('Done testing. Cards: '+[3,2,1,0].map(t=>['skipped','saved','later','binder'][t]+' '+tier.filter(x=>x===t).length+' (IR '+tier.filter((x,i)=>x===t&&ir[i]).length+')').join(', '));
   table('Does grading your picks help?','AUC on illustration rares only. 0.5 is a coin flip.',['Features','Tested on','Model','Saved vs skipped','Binder vs other saves','Binder vs all else'],rows);
+}
+else if(H.get('picks')){
+  // New cards: the graded model (binder over later over saved) finds candidates, then a binder-only model ranks them. At most two per artist.
+  const lt=new Set(load('cas.later',[]).flat()),L=Object.values(load('cas.lists',{})),no=new Set([...seen,...L.flatMap(l=>l.no||[])].filter(i=>!saved.has(i))),shown=new Set(L.flatMap(l=>l.ids)),v=[0,.6,.8,1];
+  const S=C.filter(c=>F[c.id]?.e&&(saved.has(c.id)||no.has(c.id))),tier=S.map(c=>binder.has(c.id)?3:lt.has(c.id)?2:saved.has(c.id)?1:0),X=S.map(c=>Array.from(F[c.id].e));
+  const g=fit(X,tier.map(t=>v[t]),.3),r=tier.flatMap((t,i)=>Array(t===3?8:1).fill(i)),b=fit(r.map(i=>X[i]),r.map(i=>+(tier[i]===3)),.3);
+  const un=C.filter(c=>F[c.id]?.e&&!c.promo&&!saved.has(c.id)&&!no.has(c.id)&&!shown.has(c.id)).map(c=>{const e=Array.from(F[c.id].e);return[c,g.score(e),b.score(e)]});
+  const top=un.sort((a,b)=>b[1]-a[1]).slice(0,+H.get('pool')||60).sort((a,b)=>b[2]-a[2]),per={},out=top.filter(([c])=>(per[c.artist]=(per[c.artist]||0)+1)<=2).slice(0,+H.get('picks'));
+  say(`${out.length} picks from ${un.length} unseen cards: ${out.map(x=>x[0].id).join(',')}`);sheet(out.map(([c,a])=>[c,(100/(1+Math.exp(-a))).toFixed(0)+' '+c.m[4]+' '+(price[c.id]?.[0]!=null?'$'+price[c.id][0]:'')]));
 }else await report().catch(e=>{say('Something went wrong: '+e.message)});
 async function report(){
   // Cards Claude added at your request were never swiped, so they are left out.
