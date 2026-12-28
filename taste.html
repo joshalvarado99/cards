@@ -102,7 +102,20 @@ function fit(X,y,l2,it=250){
 function cv5(X,y,groups,l2){const A=[];for(let r=0;r<3;r++){const u=shuffle([...new Set(groups)]),f=new Map(u.map((g,i)=>[g,i%5])),s=Array(y.length);for(let k=0;k<5;k++){const tr=[],te=[];groups.forEach((g,i)=>(f.get(g)===k?te:tr).push(i));const m=fit(tr.map(i=>X[i]),tr.map(i=>y[i]),l2);te.forEach(i=>s[i]=m.score(X[i]))}A.push(auc(s,y))}return[mean(A),Math.min(...A),Math.max(...A)]}
 // ---------- run ----------
 const F=await features();
-if(H.get('sheet')){say('Cards');sheet(H.get('sheet').split(',').map(i=>[by.get(i)]).filter(x=>x[0]))}
+// #trends=1[&list=Name]: which sets your cards come from, and recent price movement for the binder, a swipe list and all saves.
+if(H.get('trends')){
+  const G={Binder:[...binder],...(H.get('list')?{[H.get('list')]:load('cas.lists',{})[H.get('list')]?.yes||[]}:{}),Saved:[...saved]},ids=[...new Set(Object.values(G).flat())].filter(i=>by.has(i)),D={},R={};
+  const get=async u=>{try{const r=await fetch('https://api.tcgdex.net/v2/en/'+u,{signal:AbortSignal.timeout(9000)});return r.ok?await r.json():null}catch{return null}};
+  await Promise.all([...new Set(ids.map(i=>i.slice(0,i.lastIndexOf('-'))))].map(async k=>{R[k]=(await get('sets/'+k))?.releaseDate||'?'}));
+  for(let i=0;i<ids.length;i+=12){say(`Looking up prices: ${i} of ${ids.length}`);await Promise.all(ids.slice(i,i+12).map(async id=>{const d=await get('cards/'+encodeURIComponent(id)),m=d?.pricing?.cardmarket,t=Object.values(d?.pricing?.tcgplayer||{}).filter(x=>x?.marketPrice!=null).map(x=>x.marketPrice).sort((a,b)=>a-b)[0];D[id]={a7:m?.avg7,a30:m?.avg30,t,up:m?.updated}}))}
+  const med=l=>{l=[...l].sort((a,b)=>a-b);const n=l.length;return n?n%2?l[n>>1]:(l[n/2-1]+l[n/2])/2:NaN},ok=id=>D[id]?.a7>0&&D[id]?.a30>0,ch=id=>D[id].a7/D[id].a30-1,pc=v=>Number.isFinite(v)?(v>0?'+':'')+(v*100).toFixed(0)+'%':'-',sum=l=>l.reduce((a,b)=>a+b,0);
+  table('Past week against past month','Average European sale price (Cardmarket), last 7 days against last 30. Single cards are noisy; the middle card is the safer read.',['Group','Cards','With data','Middle change','Up over 5%','Down over 5%','US value'],Object.entries(G).map(([n,l])=>{const x=l.filter(ok).map(ch);return[n,l.length,x.length,pc(med(x)),x.filter(v=>v>.05).length,x.filter(v=>v<-.05).length,'$'+sum(l.map(i=>D[i]?.t||0)).toFixed(0)]}));
+  const K=Object.keys(R).sort((a,b)=>R[a]<R[b]?-1:1),inn=(l,k)=>l.filter(i=>i.slice(0,i.lastIndexOf('-'))===k);
+  table('Sets your cards come from','Promos come out all through the year, so their set date is only the first one.',['Released','Set',...Object.keys(G),'Saved, middle change'],K.map(k=>[R[k],C.find(c=>c.id.startsWith(k+'-')).set,...Object.values(G).map(l=>inn(l,k).length),pc(med(inn(G.Saved,k).filter(ok).map(ch)))]));
+  for(const n of Object.keys(G).slice(0,-1))table(n,'',['Card','Set','US price','Week vs month'],G[n].filter(i=>by.has(i)).map(i=>[by.get(i).name+' '+i,by.get(i).set,D[i].t!=null?'$'+D[i].t:'-',ok(i)?pc(ch(i)):'-']));
+  say('Done. European prices updated '+(Object.values(D).map(x=>x.up).filter(Boolean).sort().at(-1)||'?').slice(0,10));
+}
+else if(H.get('sheet')){say('Cards');sheet(H.get('sheet').split(',').map(i=>[by.get(i)]).filter(x=>x[0]))}
 else if(H.get('list')){
   // Contact sheet of a swiped list: kept cards first.
   const l=load('cas.lists',{})[H.get('list')]||{yes:[],no:[]};say(`${H.get('list')}: kept ${l.yes.length}, skipped ${l.no.length}`);
