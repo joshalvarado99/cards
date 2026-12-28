@@ -119,6 +119,31 @@ else if(H.get('like')){
   const ids=H.get('like').split(',').filter(i=>F[i]?.e),cap=+H.get('max')||1e9,all=C.filter(c=>F[c.id]?.e),mid=Array.from(all[0]?F[all[0].id].e:[],(_,j)=>mean(all.map(c=>F[c.id].e[j]))),off=id=>unit(Array.from(F[id].e,(v,j)=>v-mid[j]));
   const L=ids.map(off),l=all.filter(c=>!ids.includes(c.id)&&!(c.promo&&H.get('promo')==='no')&&!(price[c.id]?.[0]>cap)).map(c=>[mean(L.map(v=>dot(v,off(c.id)))),c]).sort((a,b)=>b[0]-a[0]).slice(0,+H.get('n')||40);
   say('Closest art, best match first');sheet(l.map(([s,c])=>[c,(binder.has(c.id)?'in binder ':saved.has(c.id)?'saved ':seen.has(c.id)?'skipped ':'unseen ')+(price[c.id]?.[0]!=null?'$'+price[c.id][0]:'no price')]));
+}
+else if(H.get('grade')){
+  // Does ranking binder above later above saved predict taste better than a plain save/skip? Scores are always for held-out cards.
+  const lt=new Set(load('cas.later',[]).flat()),no=new Set([...seen,...Object.values(load('cas.lists',{})).flatMap(l=>l.no||[])].filter(i=>!saved.has(i)));
+  const S=C.filter(c=>F[c.id]?.e&&(saved.has(c.id)||no.has(c.id))),tier=S.map(c=>binder.has(c.id)?3:lt.has(c.id)?2:saved.has(c.id)?1:0);
+  const T=await text(PAIRS.flatMap(p=>[...p[1],...p[2]]));let k=0;const P=PAIRS.map(p=>{const a=p[1].map(()=>T[k++]),b=p[2].map(()=>T[k++]);return a[0].map((_,j)=>mean(a.map(x=>x[j]))-mean(b.map(x=>x[j])))});
+  const E=S.map(c=>Array.from(F[c.id].e)),Q=S.map((c,i)=>[...P.map(p=>dot(E[i],p)*10),...F[c.id].c]);
+  const rep=(tr,w)=>tr.flatMap(i=>Array(w[tier[i]]).fill(i));
+  const M={
+    'Save or skip (now)':(X,l)=>tr=>{const m=fit(tr.map(i=>X[i]),tr.map(i=>+(tier[i]>0)),l);return i=>m.score(X[i])},
+    'Graded: binder 1, later .8, saved .6':(X,l)=>tr=>{const v=[0,.6,.8,1],m=fit(tr.map(i=>X[i]),tr.map(i=>v[tier[i]]),l);return i=>m.score(X[i])},
+    'Weighted: binder x6, later x2':(X,l)=>tr=>{const r=rep(tr,[1,1,2,6]),m=fit(r.map(i=>X[i]),r.map(i=>+(tier[i]>0)),l);return i=>m.score(X[i])},
+    'Binder only against the rest':(X,l)=>tr=>{const r=rep(tr,[1,1,1,8]),m=fit(r.map(i=>X[i]),r.map(i=>+(tier[i]===3)),l);return i=>m.score(X[i])}};
+  const ir=S.map(c=>c.m[4]==='I'),pick=(s,f,g)=>{const I=S.map((_,i)=>i).filter(i=>ir[i]&&(f(i)||g(i)));return auc(I.map(i=>s[i]),I.map(i=>+f(i)))};
+  const art=S.map(c=>c.artist),rows=[];
+  for(const[fn,X,l]of[['scenes and colors',Q,.03],['image',E,.3]])for(const how of['new artists','any card'])for(const[n,mk]of Object.entries(M)){
+    seed=7;const A=[];
+    for(let r=0;r<4;r++){const u=shuffle(how==='new artists'?[...new Set(art)]:S.map((_,i)=>i)),f=new Map(u.map((g,i)=>[g,i%5])),z=[];
+      for(let q=0;q<5;q++){const tr=[],te=[];S.forEach((_,i)=>(f.get(how==='new artists'?art[i]:i)===q?te:tr).push(i));const sc=mk(X,l)(tr),mu=mean(tr.map(sc)),sd=Math.sqrt(vr(tr.map(sc)))||1;te.forEach(i=>z[i]=(sc(i)-mu)/sd)}
+      A.push([pick(z,i=>tier[i]>0,i=>tier[i]===0),pick(z,i=>tier[i]===3,i=>tier[i]===1),pick(z,i=>tier[i]===3,i=>tier[i]<3)]);
+    }
+    rows.push([fn,how,n,...[0,1,2].map(j=>mean(A.map(a=>a[j])).toFixed(3))]);say('Tested '+rows.length+' of 16');await new Promise(r=>setTimeout(r));
+  }
+  say('Done testing. Cards: '+[3,2,1,0].map(t=>['skipped','saved','later','binder'][t]+' '+tier.filter(x=>x===t).length+' (IR '+tier.filter((x,i)=>x===t&&ir[i]).length+')').join(', '));
+  table('Does grading your picks help?','AUC on illustration rares only. 0.5 is a coin flip.',['Features','Tested on','Model','Saved vs skipped','Binder vs other saves','Binder vs all else'],rows);
 }else await report().catch(e=>{say('Something went wrong: '+e.message)});
 async function report(){
   // Cards Claude added at your request were never swiped, so they are left out.
