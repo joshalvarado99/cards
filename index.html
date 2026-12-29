@@ -284,6 +284,7 @@ function drawSaved(){
   const count=()=>{const none=saved.filter(c=>c.price==null).length;top.textContent=saved.length?`${saved.length} cards, ${sum(saved)} total`+(none?` (${none} without a price)`:''):'Nothing saved yet. Swipe right on a card to keep it here.'};
   let link=()=>{};count();box.replaceChildren(top);
   if(saved.length){
+    const v=el('a','move','Versus: rank these head to head');v.href='vs.html';v.style.display='block';box.append(v);
     const a=document.createElement('a');a.className='move';a.textContent='Link to this list (open it on another device)';
     link=()=>{const kept=new Set(saved.map(c=>c.id)),skips=[...seen].filter(id=>!kept.has(id));a.href=location.pathname+'#list='+saved.map(c=>c.id).join(',')+(pages.length?'&pages='+pages.map(p=>p.join(',')).join(';'):'')+(later.length?'&later='+later.map(p=>p.join(',')).join(';'):'')+(skips.length?'&skip='+skips.join(','):'')};link();box.append(a);
   }

@@ -7,9 +7,9 @@ const KEY='https://github.com/settings/personal-access-tokens/new?name=Card+bind
 let S=load('cas.sync',null),state='off',note='',busyNow=false,again=false,last='',stale=false,dlg=null;
 const J=JSON.stringify,eq=(a,b)=>J(a)===J(b);
 const snap=()=>({v:1,saved:saved.map(c=>c.id),seen:[...seen],pages:pages.map(p=>[...p]),later:later.map(p=>[...p]),
-  lists:Object.fromEntries(Object.entries(lists).map(([k,l])=>[k,{ids:[...l.ids],yes:[...l.yes],no:[...l.no]}])),suggested:load('cas.suggested',[])});
+  lists:Object.fromEntries(Object.entries(lists).map(([k,l])=>[k,{ids:[...l.ids],yes:[...l.yes],no:[...l.no]}])),suggested:load('cas.suggested',[]),votes:load('cas.votes',[])});
 // Same content in any order counts as the same.
-const canon=s=>J([[...s.saved].sort(),[...s.seen].sort(),s.pages,s.later,Object.keys(s.lists).sort().map(k=>[k,s.lists[k].ids,[...s.lists[k].yes].sort(),[...s.lists[k].no].sort()]),s.suggested.map(x=>x.t).sort()]);
+const canon=s=>J([[...s.saved].sort(),[...s.seen].sort(),s.pages,s.later,Object.keys(s.lists).sort().map(k=>[k,s.lists[k].ids,[...s.lists[k].yes].sort(),[...s.lists[k].no].sort()]),s.suggested.map(x=>x.t).sort(),[...s.votes].sort()]);
 const set3=(b,l,r)=>{const B=new Set(b),L=new Set(l),R=new Set(r);return[...new Set([...r.filter(x=>L.has(x)||!B.has(x)),...l.filter(x=>!R.has(x)&&!B.has(x))])]};
 const binderOf=s=>({pages:s.pages,later:s.later}),filled=s=>[...s.pages,...s.later].some(p=>p.some(Boolean));
 function both(r,l){
@@ -26,6 +26,8 @@ function merge(b,l,r,choice){
     m.lists[k]={ids:z&&eq(x.ids,z.ids)?y.ids:x.ids,yes,no};
   }
   const t=new Set(r.suggested.map(x=>x.t));m.suggested=[...r.suggested,...l.suggested.filter(x=>!t.has(x.t))];
+  // Versus picks only ever add up, so a device still on an older version can't wipe them.
+  m.votes=[...new Set([...r.votes,...l.votes])];
   const bl=binderOf(l),br=binderOf(r),bb=b&&binderOf(b);
   const pick=eq(bl,br)||(bb&&eq(bl,bb))||(!bb&&!filled(l))?br:(bb&&eq(br,bb))||(!bb&&!filled(r))?bl
     :choice==='here'?bl:choice==='there'?br:choice==='both'?both(br,bl):null;
@@ -44,7 +46,7 @@ async function read(g){
   const f=g.files?.[FILE];if(!f)throw Error('gone');
   const d=JSON.parse(f.truncated?await(await fetch(f.raw_url)).text():f.content);
   if(!Array.isArray(d.saved)||!Array.isArray(d.pages))throw Error('data');
-  return{seen:[],later:[],lists:{},suggested:[],...d};
+  return{seen:[],later:[],lists:{},suggested:[],votes:[],...d};
 }
 const find=async()=>(await gh(GH+'?per_page=100')).filter(g=>g.files?.[FILE]).sort((a,b)=>a.created_at.localeCompare(b.created_at))[0];
 const keep=()=>store('cas.sync',S);
@@ -57,7 +59,7 @@ function apply(m,l){
   m=JSON.parse(J(m)); // a copy, so later edits here can't change the remembered base
   const moved=!eq(binderOf(l),{pages:m.pages,later:m.later}),slot=gSlot;
   saved=m.saved.map(id=>byId(id)||known(id)).filter(Boolean);seen=new Set(m.seen);pages=m.pages;later=m.later;
-  Object.keys(m.lists).forEach(k=>{lists[k]=m.lists[k]});store('cas.suggested',m.suggested);persist();
+  Object.keys(m.lists).forEach(k=>{lists[k]=m.lists[k]});store('cas.suggested',m.suggested);store('cas.votes',m.votes);persist();
   // Take cards you already swiped somewhere else out of the ones still to come.
   const cur=deck[pos],own=new Set(m.saved),go=list&&lists[list]?new Set(todo(list)):null;
   deck=[...deck.slice(0,pos),...deck.slice(pos).filter(c=>go?go.has(c.id):!seen.has(c.id)&&!own.has(c.id))];

@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Card Versus</title>
+<style>
+:root{--bg:#14171c;--panel:#20252d;--line:#363d48;--text:#f1f3f5;--dim:#a9b2bf;--accent:#f0c674;color-scheme:dark}
+*{box-sizing:border-box}[hidden]{display:none!important}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font:16px/1.4 system-ui,sans-serif}
+body{display:flex;flex-direction:column;height:100dvh;max-width:900px;margin:auto;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
+button,select{font:inherit;color:inherit;background:var(--panel);border:1px solid var(--line);border-radius:10px;min-height:44px;padding:0 12px}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+button:disabled{opacity:.4}a{color:var(--accent)}
+header{display:flex;gap:8px;padding:10px 14px;align-items:center}
+header a{padding:10px 6px 10px 0;white-space:nowrap}header button{flex:1}
+header button[aria-pressed=true]{background:var(--accent);color:#1a1710;border-color:var(--accent);font-weight:600}
+.dim,small{color:var(--dim);font-size:14px}
+#play{flex:1;min-height:0;display:flex;flex-direction:column;padding:0 14px 12px}
+#pool{width:100%}#where{margin:8px 0 6px}
+.bar{height:4px;background:var(--panel);border-radius:2px;overflow:hidden}.bar i{display:block;height:100%;background:var(--accent)}
+#duel{flex:1;min-height:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;align-content:center;padding:10px 0}
+.side{display:flex;flex-direction:column;align-items:center;min-width:0;text-align:center}
+.art{padding:0;border:0;background:var(--panel);aspect-ratio:63/88;width:min(100%,calc((100dvh - 330px)*.716));border-radius:4.5%/3.2%;overflow:hidden;transition:transform .16s,opacity .16s}
+.art:disabled{opacity:1}
+.art img{width:100%;height:100%;object-fit:cover;display:block}
+.art.win{transform:scale(1.04);outline:3px solid var(--accent)}.art.lose{opacity:.25;transform:scale(.95)}
+.side b,.side small{display:block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.side b{margin-top:8px}
+.side button.z{margin-top:6px;font-size:14px}
+.acts{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+#msg{grid-column:1/-1;text-align:center}
+#rank{overflow:auto;padding:0 14px 24px}
+h2{font-size:18px;margin:20px 0 8px}
+.row{display:flex;align-items:center;gap:12px;padding:8px 0;border-bottom:1px solid var(--line)}
+.row .n{width:32px;text-align:right;font-weight:700;color:var(--dim)}.row div{flex:1;min-width:0}
+.row b,.row small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.row .pic{padding:0;border:0;min-height:0;width:60px;height:84px;border-radius:4px;overflow:hidden;flex:none}.row img{width:100%;height:100%;object-fit:cover;display:block}
+.row .e{font-weight:700;font-variant-numeric:tabular-nums;text-align:right}
+.top .pic{width:104px;height:145px;border-radius:6px}.top .n{color:var(--accent);font-size:20px}
+#more{width:100%;margin-top:14px}
+dialog{background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:14px;padding:12px;max-width:min(94vw,520px);text-align:center}
+dialog::backdrop{background:#000b}dialog img{max-width:100%;max-height:74dvh;border-radius:12px;display:block;margin:0 auto 10px}dialog button{width:100%;background:var(--bg)}
+@media(prefers-reduced-motion:reduce){.art{transition:none}}
+</style></head><body>
+<header><a href="./">&larr; Cards</a><button id="tPlay" aria-pressed="true">Versus</button><button id="tRank" aria-pressed="false">Rankings</button></header>
+<section id="play">
+  <select id="pool" aria-label="Which cards to rank"></select>
+  <p id="where" class="dim"></p><div class="bar"><i id="fill"></i></div>
+  <div id="duel"></div>
+  <div class="acts"><button id="undo">Undo</button><button id="pass">Can't decide</button></div>
+</section>
+<section id="rank" hidden></section>
+<script>
+const $=i=>document.getElementById(i),load=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch{return d}};
+const store=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v));return true}catch{return false}};
+const el=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e};
+const saved=load('cas.saved',[]).filter(c=>c.small||c.large),binder=new Set(load('cas.pages',[]).flat().filter(Boolean));
+// Every pick is "time,winner,loser". Ratings are always replayed from this log, so undo and sync stay exact.
+let votes=load('cas.votes',[]);
+const broken=new Set(),passed=new Set(),mine=[];
+const POOLS={all:['All saved cards',()=>true],binder:['Binder only',c=>binder.has(c.id)],out:['Saved, not in binder',c=>!binder.has(c.id)]};
+const TOP=16,FINALS=5;
+
+function ratings(cards){
+  const R=new Map(cards.map(c=>[c.id,{c,elo:1000,w:0,l:0,n:0}]));
+  const met=new Set();
+  [...votes].sort((a,b)=>parseInt(a)-parseInt(b)).forEach(v=>{
+    const [,w,l]=v.split(','),a=R.get(w),b=R.get(l);if(!a||!b)return;
+    const gain=1-1/(1+10**((b.elo-a.elo)/400));
+    // New cards move faster, then settle.
+    a.elo+=(a.n<5?48:28)*gain;b.elo-=(b.n<5?48:28)*gain;
+    a.w++;b.l++;a.n++;b.n++;met.add(key(w,l));
+  });
+  return{R,met};
+}
+const key=(a,b)=>a<b?a+'|'+b:b+'|'+a;
+const byElo=l=>[...l].sort((a,b)=>b.elo-a.elo||b.n-a.n||a.c.id.localeCompare(b.c.id));
+// Everyone plays round 1, then the top half by rating plays on, until 16 are left. Those 16 play extra rounds.
+function plan(n){const s=[];let k=n;while(k>TOP){s.push(k);k=Math.ceil(k/2)}for(let i=0;i<FINALS;i++)s.push(Math.min(k,n));return s}
+function state(cards){
+  const {R,met}=ratings(cards),order=byElo(R.values()),sizes=plan(cards.length);
+  let round=-1,need=[],left=0;
+  sizes.forEach((s,i)=>{
+    const short=order.slice(0,s).filter(x=>x.n<i+1);
+    if(round<0){if(short.length){round=i;need=short;left+=Math.ceil(short.length/2)}}else left+=Math.ceil(s/2);
+  });
+  return{order,met,sizes,round,need,left,tier:round<0?order:order.slice(0,sizes[round])};
+}
+const rnd=l=>l[Math.random()*l.length|0];
+function pairUp(s){
+  const fewest=l=>{const m=Math.min(...l.map(x=>x.n));return l.filter(x=>x.n===m)};
+  const a=rnd(fewest(s.round<0?s.order:s.need));
+  const ok=l=>l.filter(x=>x!==a&&!passed.has(key(a.c.id,x.c.id)));
+  const fresh=l=>l.filter(x=>!s.met.has(key(a.c.id,x.c.id)));
+  let l=[fresh(ok(s.need)),fresh(ok(s.tier)),fresh(ok(s.order)),ok(s.tier),s.order.filter(x=>x!==a)].find(x=>x.length);
+  // In the first round, keep binder cards from knocking each other out early.
+  if(!a.n){const other=l.filter(x=>binder.has(x.c.id)!==binder.has(a.c.id));if(binder.has(a.c.id)&&other.length)l=other}
+  const gap=x=>Math.abs(x.elo-a.elo),near=Math.min(...l.map(gap));
+  const b=rnd(l.filter(x=>gap(x)<=near+10));
+  return Math.random()<.5?[a.c,b.c]:[b.c,a.c];
+}
+const pool=()=>saved.filter(c=>POOLS[$('pool').value][1](c)&&!broken.has(c.id));
+let pair=null,ready=0,busy=false,fails=0,turn=0;
+function note(...x){$('duel').replaceChildren(Object.assign(el('div'),{id:'msg'}));$('msg').append(...x)}
+const btn=(t,f)=>{const b=el('button','',t);b.onclick=f;return b};
+let onward=false;
+function draw(){
+  const me=++turn,cards=pool();pair=null;ready=0;busy=false;$('undo').disabled=!mine.length;$('pass').disabled=true;
+  if(cards.length<2){$('where').textContent='';$('fill').style.width=0;return note(el('p','','You need at least 2 cards here. Save some in the main app first.'))}
+  const s=state(cards),done=s.round<0,total=plan(cards.length).reduce((t,k)=>t+Math.ceil(k/2),0);
+  $('fill').style.width=Math.max(0,Math.min(100,100*(1-s.left/total)))+'%';
+  $('where').textContent=done?'Tournament finished. Extra picks keep sharpening the ratings.':
+    `Round ${s.round+1} of ${s.sizes.length}, ${s.tier.length} cards in play. About ${s.left} picks left.`;
+  if(done&&!onward){
+    const c=s.order[0].c,im=new Image();im.src=c.small;im.alt=c.name;im.style.cssText='width:min(60%,220px);border-radius:10px';
+    const r=btn('See rankings',()=>tab('rank')),k=btn('Keep going',()=>{onward=true;draw()});r.style.marginRight='8px';
+    return note(im,el('p','',`Your number 1 is ${c.name} by ${c.artist}.`),r,k);
+  }
+  pair=pairUp(s);
+  $('duel').replaceChildren(...pair.map((c,i)=>{
+    const d=el('div','side'),b=el('button','art'),im=new Image(),z=btn('Zoom',()=>zoom(c));z.className='z';z.setAttribute('aria-label',`Zoom in on ${c.name}`);
+    b.disabled=true;b.setAttribute('aria-label',`Pick ${c.name} by ${c.artist}`);b.onclick=()=>pick(i);im.alt='';im.draggable=false;
+    im.onload=()=>{if(me!==turn)return;if(++ready===2){fails=0;document.querySelectorAll('.art').forEach(x=>x.disabled=false);$('pass').disabled=false}};
+    im.onerror=()=>{
+      if(me!==turn)return;if(!im.small&&c.small){im.small=1;im.src=c.small;return}
+      // Leave that card out for now. After three in a row it's the connection, so stop.
+      if(++fails>2||!navigator.onLine){++turn;pair=null;broken.clear();return note(el('p','',"Pictures aren't loading. Check your connection. Your picks are safe."),btn('Try again',()=>{fails=0;draw()}))}
+      broken.add(c.id);draw();
+    };
+    im.src=c.large||c.small;b.append(im);d.append(b,el('b','',c.name),el('small','',c.artist),z);return d;
+  }));
+}
+function pick(i){
+  if(!pair||busy||ready<2)return;busy=true;
+  // Pick up anything another tab added before saving.
+  votes=[...new Set([...load('cas.votes',[]),...votes])];
+  const last=votes.reduce((m,v)=>Math.max(m,parseInt(v)),0),v=[Math.max(Date.now(),last+1),pair[i].id,pair[1-i].id].join(',');
+  votes.push(v);
+  if(!store('cas.votes',votes)){votes.pop();turn++;return note(el('p','',"This browser is out of storage, so that pick couldn't be saved."))}
+  mine.push(v);
+  document.querySelectorAll('.art').forEach((x,k)=>x.classList.add(k===i?'win':'lose'));setTimeout(draw,220);
+}
+$('undo').onclick=()=>{if(busy||!mine.length)return;const v=mine.pop();votes=votes.filter(x=>x!==v);store('cas.votes',votes);draw()};
+$('pass').onclick=()=>{if(!pair||busy)return;passed.add(key(pair[0].id,pair[1].id));draw()};
+addEventListener('keydown',e=>{if($('play').hidden||document.querySelector('dialog')||e.target.tagName==='SELECT')return;if(e.key==='ArrowLeft')pick(0);if(e.key==='ArrowRight')pick(1)});
+function zoom(c){const d=el('dialog'),im=new Image();im.src=c.large||c.small;im.alt=`${c.name} by ${c.artist}`;d.append(im,btn('Close',()=>d.close()));d.onclick=e=>{if(e.target===d)d.close()};d.onclose=()=>d.remove();document.body.append(d);d.showModal()}
+let all=false;
+function drawRank(){
+  const box=$('rank'),s=state(pool()),l=s.order.filter(x=>x.n);box.replaceChildren();
+  if(!l.length){box.append(el('p','','No picks yet. Go to Versus and choose a few.'));return}
+  box.append(el('p','dim',`${POOLS[$('pool').value][0]}: ${l.length} of ${s.order.length} cards ranked. Everyone starts at 1000.`+(s.round<0?'':' This is still early, so expect it to move.')));
+  (all?l:l.slice(0,30)).forEach((x,i)=>{
+    const r=el('div','row'+(i<3?' top':'')),p=btn('',()=>zoom(x.c)),im=new Image(),d=el('div'),e=el('span','e',Math.round(x.elo));
+    p.className='pic';p.setAttribute('aria-label',`Zoom in on ${x.c.name}`);im.loading='lazy';im.alt='';im.src=x.c.small;p.append(im);
+    d.append(el('b','',x.c.name),el('small','',x.c.artist),el('small','',`${x.w} won, ${x.l} lost`+(x.c.price!=null?`, $${x.c.price.toFixed(2)}`:'')+(binder.has(x.c.id)?', in binder':'')));
+    r.append(el('span','n',i+1),p,d,e);box.append(r);
+  });
+  if(!all&&l.length>30)box.append(Object.assign(btn(`Show all ${l.length}`,()=>{all=true;drawRank()}),{id:'more'}));
+  const g={};l.forEach(x=>(g[x.c.artist]??=[]).push(x.elo));
+  const a=Object.entries(g).filter(x=>x[1].length>2).map(([n,e])=>[n,e.reduce((t,v)=>t+v,0)/e.length,e.length]).sort((x,y)=>y[1]-x[1]).slice(0,10);
+  if(a.length){box.append(el('h2','','Top artists'),el('p','dim','Average rating, for artists with 3 or more ranked cards.'));
+    a.forEach(([n,e,k],i)=>{const r=el('div','row'),d=el('div');d.append(el('b','',n),el('small','',`${k} cards`));r.append(el('span','n',i+1),d,el('span','e',Math.round(e)));box.append(r)})}
+}
+function tab(t){$('play').hidden=t!=='play';$('rank').hidden=t!=='rank';$('tPlay').setAttribute('aria-pressed',t==='play');$('tRank').setAttribute('aria-pressed',t==='rank');t==='rank'?drawRank():draw()}
+$('tPlay').onclick=()=>tab('play');$('tRank').onclick=()=>tab('rank');
+Object.entries(POOLS).forEach(([k,[t,f]])=>$('pool').append(new Option(`${t} (${saved.filter(f).length})`,k)));
+$('pool').value=load('cas.vsPool','all');if(!$('pool').value)$('pool').value='all';
+$('pool').onchange=()=>{store('cas.vsPool',$('pool').value);onward=false;draw()};
+draw();
+</script></body></html>
